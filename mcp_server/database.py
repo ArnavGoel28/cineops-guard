@@ -290,70 +290,396 @@ async def init_db():
 
     async with AsyncSession(engine) as db:
         try:
-            result = await db.execute(select(Dailies))
-            if not result.scalars().first():
-                p_res = await db.execute(select(Production))
-                prod = p_res.scalars().first()
-                if not prod:
-                    prod = Production(id="prod-001", name="OPERATION AGNI (2026 Production)")
-                    db.add(prod)
-                    await db.commit()
-                    await db.refresh(prod)
+            # Check if OPERATION AGNI (2026 Demo) exists
+            p_res = await db.execute(select(Production).where(Production.name.ilike("%OPERATION AGNI%")))
+            prod = p_res.scalars().first()
+            if not prod:
+                prod = Production(id="prod-agni-2026", name="OPERATION AGNI (2026 Demo)")
+                db.add(prod)
+                await db.commit()
+                prod_id = "prod-agni-2026"
+            else:
+                prod_id = prod.id
 
-                s_res = await db.execute(select(Scene))
-                scene = s_res.scalars().first()
-                if not scene:
-                    scene = Scene(
-                        id="SC-014",
-                        production_id=prod.id,
-                        scene_number="SC-014",
-                        header="EXT. JAIPUR HIGHWAY - NIGHT",
-                        description="High-speed motorcycle chase sequence through narrow crowded bazaar.",
-                        stunt_type="vehicle_chase",
-                        location="highway",
-                        risk_rating="High"
-                    )
-                    db.add(scene)
-                    await db.commit()
-                    await db.refresh(scene)
+            # Check if script exists
+            s_res = await db.execute(select(Script).where(Script.production_id == prod_id))
+            script = s_res.scalars().first()
+            if not script:
+                script = Script(
+                    id="script-agni-2026",
+                    production_id=prod_id,
+                    source_pdf_uri="builtin://operation_agni_screenplay.txt",
+                    status="parsed"
+                )
+                db.add(script)
+                await db.commit()
+                script_id = "script-agni-2026"
+            else:
+                script_id = script.id
 
+            # Seed scenes if empty for this production
+            sc_res = await db.execute(select(Scene).where(Scene.production_id == prod_id))
+            existing_scenes = sc_res.scalars().all()
+            if not existing_scenes:
+
+                scenes_data = [
+                    {
+                        "id": "scene-agni-001",
+                        "scene_number": "SCENE 1",
+                        "header": "EXT. JAIPUR HIGHWAY NH-48 — NIGHT",
+                        "description": "A three-vehicle high-speed motorcycle chase cuts through the midnight highway. ARJUN leaps his CBR at 140 km/h between two speeding black SUVs, weaving with inches to spare.",
+                        "stunt_type": "vehicle_chase",
+                        "location": "JAIPUR HIGHWAY NH-48",
+                        "stunt_coordinator_assigned": True,
+                        "medic_onset": True,
+                        "crew_signoffs": 2,
+                        "forecast_wind_kmh": 14.5,
+                        "equipment_confirmed": ["Motorcycle Rig", "High-speed Pursuit Camera Car", "Impact Padding"],
+                        "characters": ["ARJUN", "PRIYA", "VIKRAM"],
+                        "dialogue_script": [
+                            {"speaker": "ARJUN", "text": "Priya — they hit the junction! Cut them off NOW!"},
+                            {"speaker": "PRIYA", "text": "On it — ETA forty seconds. Don't do anything stupid, Arjun!"},
+                            {"speaker": "ARJUN", "text": "Stupid is my speciality."},
+                            {"speaker": "VIKRAM", "text": "He won't survive the bridge."}
+                        ]
+                    },
+                    {
+                        "id": "scene-agni-002",
+                        "scene_number": "SCENE 2",
+                        "header": "INT. UNDERGROUND VAULT — DAY",
+                        "description": "A massive steel vault door stands sealed. PRIYA examines a holographic lock panel. ARJUN plants a shaped charge near the hinges. Controlled pyrotechnic blast buckles door outward.",
+                        "stunt_type": "pyrotechnics",
+                        "location": "UNDERGROUND VAULT",
+                        "stunt_coordinator_assigned": True,
+                        "medic_onset": True,
+                        "crew_signoffs": 3,
+                        "forecast_wind_kmh": 0.0,
+                        "equipment_confirmed": ["Pyrotechnic Charges", "Face Shields", "CO2 Extinguishers"],
+                        "characters": ["PRIYA", "ARJUN", "VIKRAM"],
+                        "dialogue_script": [
+                            {"speaker": "PRIYA", "text": "Explosive residue signature matches the Agni Protocol file. This is it."},
+                            {"speaker": "ARJUN", "text": "Thirty seconds. Everyone back."},
+                            {"speaker": "PRIYA", "text": "Confirmed — the hard drives are here. We're copying now."},
+                            {"speaker": "VIKRAM", "text": "I've been expecting you."}
+                        ]
+                    },
+                    {
+                        "id": "scene-agni-003",
+                        "scene_number": "SCENE 3",
+                        "header": "EXT. ROOFTOP — DAWN",
+                        "description": "ARJUN stands at the building's edge, 40 floors up. VIKRAM approaches behind him. ARJUN LEAPS from the rooftop — freefall for two seconds, safety line catches, crashes through skylight.",
+                        "stunt_type": "high_fall",
+                        "location": "ROOFTOP",
+                        "stunt_coordinator_assigned": True,
+                        "medic_onset": False,
+                        "crew_signoffs": 0,
+                        "forecast_wind_kmh": 32.0,
+                        "equipment_confirmed": ["Harness Rig", "Deceleration Cable"],
+                        "characters": ["VIKRAM", "ARJUN", "PRIYA"],
+                        "dialogue_script": [
+                            {"speaker": "VIKRAM", "text": "It's over, Arjun. You have nowhere to go."},
+                            {"speaker": "ARJUN", "text": "I have one place."},
+                            {"speaker": "PRIYA", "text": "Arjun?! Report!"},
+                            {"speaker": "ARJUN", "text": "Still here. Barely."}
+                        ]
+                    },
+                    {
+                        "id": "scene-agni-004",
+                        "scene_number": "SCENE 4",
+                        "header": "INT. HOSPITAL CORRIDOR — DAY",
+                        "description": "ARJUN walks through a crowded corridor, arm in a sling. PRIYA falls into step beside him. Emotional character interaction without stunt hazards.",
+                        "stunt_type": "none",
+                        "location": "HOSPITAL CORRIDOR",
+                        "stunt_coordinator_assigned": False,
+                        "medic_onset": False,
+                        "crew_signoffs": 1,
+                        "forecast_wind_kmh": 0.0,
+                        "equipment_confirmed": [],
+                        "characters": ["PRIYA", "ARJUN"],
+                        "dialogue_script": [
+                            {"speaker": "PRIYA", "text": "You don't have to keep doing this alone, you know."},
+                            {"speaker": "ARJUN", "text": "After Agni... I don't know what else I know how to do."},
+                            {"speaker": "PRIYA", "text": "Then let me show you."}
+                        ]
+                    },
+                    {
+                        "id": "scene-agni-005",
+                        "scene_number": "SCENE 5",
+                        "header": "EXT. RIVER GORGE — EVENING",
+                        "description": "ARJUN dives into the roaring river gorge to rescue a trapped witness. Submerged fighting current. Safety divers staged 10m downstream.",
+                        "stunt_type": "water_stunt",
+                        "location": "RIVER GORGE",
+                        "stunt_coordinator_assigned": True,
+                        "medic_onset": True,
+                        "crew_signoffs": 2,
+                        "forecast_wind_kmh": 10.0,
+                        "equipment_confirmed": ["Safety Divers", "Rescue Flotation Line", "Thermal Blankets"],
+                        "characters": ["VIKRAM", "ARJUN"],
+                        "dialogue_script": [
+                            {"speaker": "VIKRAM", "text": "The river always wins."},
+                            {"speaker": "ARJUN", "text": "Not. Today."}
+                        ]
+                    },
+                    {
+                        "id": "scene-agni-006",
+                        "scene_number": "SCENE 6",
+                        "header": "INT. BAR — NIGHT",
+                        "description": "Tense standoff inside a roadside dhaba. Practical stunt combat choreography — chairs fly, breakaway glass bottles shatter, stunt table collapses.",
+                        "stunt_type": "practical_effect",
+                        "location": "BAR DHABA",
+                        "stunt_coordinator_assigned": True,
+                        "medic_onset": True,
+                        "crew_signoffs": 2,
+                        "forecast_wind_kmh": 0.0,
+                        "equipment_confirmed": ["Breakaway Glass", "Stunt Tables", "Floor Mats"],
+                        "characters": ["THUG LEADER", "ARJUN", "PRIYA"],
+                        "dialogue_script": [
+                            {"speaker": "THUG LEADER", "text": "This ends tonight, cop."},
+                            {"speaker": "ARJUN", "text": "Agreed."},
+                            {"speaker": "PRIYA", "text": "You couldn't just talk to them?"},
+                            {"speaker": "ARJUN", "text": "I did. This was the conversation."}
+                        ]
+                    }
+                ]
+                for sc_dict in scenes_data:
+                    sc = Scene(production_id=prod_id, script_id=script_id, **sc_dict)
+                    db.add(sc)
+                await db.commit()
+
+            # Refresh scenes (store scene_number -> string ID map)
+            sc_res = await db.execute(select(Scene).where(Scene.production_id == prod_id))
+            all_scenes = {sc.scene_number: sc.id for sc in sc_res.scalars().all()}
+
+            # Seed compliance checks if empty
+            chk_res = await db.execute(select(ComplianceCheck))
+            if not chk_res.scalars().first():
+                checks = [
+                    ComplianceCheck(
+                        scene_id=all_scenes["SCENE 1"],
+                        status="approved",
+                        violations=[],
+                        checked_by_agent="ComplianceAgent_v2",
+                        grafana_pushed=True,
+                    ),
+                    ComplianceCheck(
+                        scene_id=all_scenes["SCENE 2"],
+                        status="approved",
+                        violations=[],
+                        checked_by_agent="ComplianceAgent_v2",
+                        grafana_pushed=True,
+                    ),
+                    ComplianceCheck(
+                        scene_id=all_scenes["SCENE 3"],
+                        status="blocked",
+                        violations=[
+                            "HIGH FALL HAZARD: Wind speed 32.0 km/h exceeds maximum safety limit of 25.0 km/h",
+                            "MISSING SIGN-OFFS: Requires at least 2 crew signoffs (current: 0)",
+                            "MEDICAL SAFETY: On-set medic not confirmed for 40-floor rooftop jump"
+                        ],
+                        checked_by_agent="ComplianceAgent_v2",
+                        grafana_pushed=True,
+                    ),
+                    ComplianceCheck(
+                        scene_id=all_scenes["SCENE 4"],
+                        status="approved",
+                        violations=[],
+                        checked_by_agent="ComplianceAgent_v2",
+                        grafana_pushed=True,
+                    ),
+                    ComplianceCheck(
+                        scene_id=all_scenes["SCENE 5"],
+                        status="approved",
+                        violations=[],
+                        checked_by_agent="ComplianceAgent_v2",
+                        grafana_pushed=True,
+                    ),
+                    ComplianceCheck(
+                        scene_id=all_scenes["SCENE 6"],
+                        status="approved",
+                        violations=[],
+                        checked_by_agent="ComplianceAgent_v2",
+                        grafana_pushed=True,
+                    ),
+                ]
+                for c in checks:
+                    db.add(c)
+                await db.commit()
+
+            # Seed actor profiles if empty
+            act_res = await db.execute(select(ActorProfile).where(ActorProfile.production_id == prod_id))
+            if not act_res.scalars().first():
+                actors = [
+                    ActorProfile(
+                        production_id=prod_id,
+                        character_name="ARJUN",
+                        actor_name="Arjun Kumar",
+                        bio_notes="Elite task-force operative. Specialist in high-speed pursuit & hand-to-hand combat.",
+                        assigned_scene_ids=[all_scenes[s] for s in all_scenes if s in ("SCENE 1", "SCENE 2", "SCENE 3", "SCENE 4", "SCENE 5", "SCENE 6")],
+                        dialogues_by_scene={
+                            all_scenes["SCENE 1"]: [
+                                {"speaker": "ARJUN", "text": "Priya — they hit the junction! Cut them off NOW!"},
+                                {"speaker": "ARJUN", "text": "Stupid is my speciality."}
+                            ]
+                        }
+                    ),
+                    ActorProfile(
+                        production_id=prod_id,
+                        character_name="PRIYA",
+                        actor_name="Priya Sharma",
+                        bio_notes="Tech intelligence specialist & tactical ops liaison.",
+                        assigned_scene_ids=[all_scenes[s] for s in all_scenes if s in ("SCENE 1", "SCENE 2", "SCENE 3", "SCENE 4", "SCENE 6")],
+                        dialogues_by_scene={}
+                    ),
+                    ActorProfile(
+                        production_id=prod_id,
+                        character_name="VIKRAM",
+                        actor_name="Vikram Rathore",
+                        bio_notes="Antagonist commander. Ex-military officer.",
+                        assigned_scene_ids=[all_scenes[s] for s in all_scenes if s in ("SCENE 1", "SCENE 2", "SCENE 3", "SCENE 5")],
+                        dialogues_by_scene={}
+                    ),
+                ]
+                for a in actors:
+                    db.add(a)
+                await db.commit()
+
+            # Seed MediaAssets if empty for SCENE 1
+            ma_res = await db.execute(select(MediaAsset).where(MediaAsset.scene_id == all_scenes["SCENE 1"]))
+            if not ma_res.scalars().first():
+                assets = [
+                    MediaAsset(
+                        scene_id=all_scenes["SCENE 1"],
+                        type="storyboard_panel",
+                        storage_uri="/media/sb_panel_scene1_0.png",
+                        generated_by_agent="StoryboardAgent",
+                        prompt_used="EXT. JAIPUR HIGHWAY NH-48 — NIGHT: Motorcycle high-speed pursuit weaving between black SUVs",
+                        approved=True
+                    ),
+                    MediaAsset(
+                        scene_id=all_scenes["SCENE 1"],
+                        type="storyboard_panel",
+                        storage_uri="/media/sb_panel_scene1_1.png",
+                        generated_by_agent="StoryboardAgent",
+                        prompt_used="EXT. JAIPUR HIGHWAY NH-48 — NIGHT: Close-up Arjun helmet smiling under visor, engine roars",
+                        approved=True
+                    ),
+                    MediaAsset(
+                        scene_id=all_scenes["SCENE 1"],
+                        type="storyboard_panel",
+                        storage_uri="/media/sb_panel_scene1_2.png",
+                        generated_by_agent="StoryboardAgent",
+                        prompt_used="EXT. JAIPUR HIGHWAY NH-48 — NIGHT: Motorcycle ducking under barrier sparks flying from guardrail",
+                        approved=True
+                    ),
+                    MediaAsset(
+                        scene_id=all_scenes["SCENE 1"],
+                        type="storyboard_panel",
+                        storage_uri="/media/sb_panel_scene1_3.png",
+                        generated_by_agent="StoryboardAgent",
+                        prompt_used="EXT. JAIPUR HIGHWAY NH-48 — NIGHT: Airborne motorcycle landing clean on highway, accelerating hard",
+                        approved=True
+                    ),
+                    MediaAsset(
+                        scene_id=all_scenes["SCENE 1"],
+                        type="mood_music",
+                        storage_uri="/media/mood_music_scene1.mp3",
+                        generated_by_agent="AudioAgent",
+                        prompt_used="Cinematic high-tension thriller score with driving electronic percussion and brass swells",
+                        approved=True
+                    ),
+                ]
+                for ast in assets:
+                    db.add(ast)
+                await db.commit()
+
+            # Seed Dailies if empty
+            d_res = await db.execute(select(Dailies))
+            if not d_res.scalars().first():
+                sc1_id = all_scenes["SCENE 1"]
                 d1 = Dailies(
-                    id="dailies-sample-01",
-                    scene_id=scene.id,
+                    id="dailies-agni-01",
+                    scene_id=sc1_id,
                     video_uri="http://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
                     transcript=[
-                        {"timestamp": "0:02", "speaker": "VIKRAM", "text": "Move! We've got 90 seconds before Metro PD locks down!"},
-                        {"timestamp": "0:08", "speaker": "PRIYA", "text": "Main vault doors are sealed! Plant the charge!"},
-                        {"timestamp": "0:15", "speaker": "VIKRAM", "text": "Hold on tight! LEAP!"}
+                        {"timestamp": "0:02", "speaker": "ARJUN", "text": "Move! We've got 90 seconds before Metro PD locks down the highway!"},
+                        {"timestamp": "0:10", "speaker": "PRIYA", "text": "Main junction is sealed — cut through the underpass NOW!"},
+                        {"timestamp": "0:18", "speaker": "ARJUN", "text": "Hold on tight. This is going to be very, very close."},
+                        {"timestamp": "0:24", "speaker": "VIKRAM", "text": "He won't make it past the barrier at that speed."},
+                        {"timestamp": "0:31", "speaker": "ARJUN", "text": "Stupid is my speciality."}
                     ],
                     caption_metadata={
-                        "summary": "Vault breaching sequence inside high-tech bank interior. Fast-paced tracking camera with practical smoke effects.",
-                        "camera_techniques": ["Handheld Tracking Shot", "Dynamic Zoom-In"],
-                        "lighting": "High-contrast emergency strobe lighting with blue lens flare",
-                        "tags": ["Action", "Stunt", "Vault Breach", "Pyrotechnic"],
-                        "director_take_score": 92
+                        "summary": "High-speed motorcycle pursuit sequence on NH-48 highway at night. ARJUN executes a split-lane weave between two black SUVs at 140 km/h.",
+                        "camera_techniques": ["Handheld Tracking Shot", "Dutch Angle", "Low-Angle Hero Shot", "Dynamic Zoom-In"],
+                        "lighting": "Practical headlight rigs, high-contrast sodium vapour highway lighting, lens flare",
+                        "tags": ["Action", "Night Chase", "Motorcycle Stunt", "Highway", "Practical Stunt"],
+                        "director_take_score": 94
                     },
                     safety_hazard_flags=[
                         {
-                            "timestamp": "0:12",
-                            "hazard": "Practical smoke density near breach zone approaching visibility threshold",
+                            "timestamp": "0:14",
+                            "hazard": "Stunt rider was 0.3m outside cleared safety corridor during split-lane weave",
                             "severity": "medium",
-                            "recommended_action": "Ensure active ventilation on set before Take 2"
+                            "recommended_action": "Widen traffic control zone by 1m on passenger side before Take 2"
+                        },
+                        {
+                            "timestamp": "0:28",
+                            "hazard": "Barrier jump — approach angle deviated 8 degrees from rehearsed trajectory",
+                            "severity": "low",
+                            "recommended_action": "Review stunt coordinator blocking notes before next take"
                         }
                     ],
                     sentiment_flags=[
                         {
-                            "timestamp": "0:08",
-                            "script_tone": "High Panic & Urgency",
-                            "delivered_tone": "Measured & Calm",
-                            "severity": "medium"
+                            "timestamp": "0:31",
+                            "script_tone": "Reckless Bravado",
+                            "delivered_tone": "Calm Understatement",
+                            "severity": "low"
                         }
                     ],
-                    vfx_concept_uris=["http://localhost:8080/media/vfx_sample1.png"],
-                    score_audio_uri="http://localhost:8080/media/score_sample1.mp3"
+                    vfx_concept_uris=["/media/vfx_sample1.png"],
+                    score_audio_uri="/media/mood_music_scene1.mp3"
                 )
                 db.add(d1)
                 await db.commit()
+
+            # Seed User + RehearsalSession if empty
+            u_res = await db.execute(select(User).where(User.email == "arjun.kumar@demo.cineops"))
+            demo_user = u_res.scalars().first()
+            if not demo_user:
+                demo_user = User(
+                    id="user-arjun-lead",
+                    email="arjun.kumar@demo.cineops",
+                    display_name="Arjun Kumar (Lead Actor)",
+                    role="actor"
+                )
+                db.add(demo_user)
+                await db.commit()
+                demo_user_id = "user-arjun-lead"
+            else:
+                demo_user_id = demo_user.id
+
+            reh_res = await db.execute(select(RehearsalSession))
+            if not reh_res.scalars().first():
+                r_session = RehearsalSession(
+                    id="rehearsal-session-001",
+                    scene_id=all_scenes["SCENE 1"],
+                    actor_id=demo_user_id,
+                    summary=(
+                        "Arjun Kumar delivered a strong take on the opening motorcycle chase sequence. "
+                        "Emotional beats on lines 'Stupid is my speciality' and 'Still here. Barely.' were "
+                        "particularly effective — excellent physicality conveyed through vocal restraint. "
+                        "Recommend slightly faster delivery on opening radio exchange. (5/5)"
+                    ),
+                    ended_at=datetime.utcnow()
+                )
+                db.add(r_session)
+                await db.commit()
+
+            print("[init_db] ✓ Fully seeded OPERATION AGNI (2026 Demo) project into database")
         except Exception as seed_err:
-            print(f"[init_db] Seed notice: {seed_err}")
+            print(f"[init_db] Seed error: {seed_err}")
+            raise seed_err
+
+
+
 
