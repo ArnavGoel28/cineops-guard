@@ -262,6 +262,57 @@ class Dailies(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
+def _ensure_demo_media_files_exist():
+    import io, os, math, struct, wave
+    from pathlib import Path
+    media_dir = Path("media")
+    media_dir.mkdir(parents=True, exist_ok=True)
+    
+    prompts = [
+        "EXT. JAIPUR HIGHWAY NH-48 — NIGHT: Motorcycle high-speed pursuit weaving between black SUVs",
+        "EXT. JAIPUR HIGHWAY NH-48 — NIGHT: Close-up Arjun helmet smiling under visor, engine roars",
+        "EXT. JAIPUR HIGHWAY NH-48 — NIGHT: Motorcycle ducking under barrier sparks flying from guardrail",
+        "EXT. JAIPUR HIGHWAY NH-48 — NIGHT: Airborne motorcycle landing clean on highway, accelerating hard",
+    ]
+    
+    for i, prompt in enumerate(prompts):
+        img_path = media_dir / f"sb_panel_scene1_{i}.png"
+        if not img_path.exists():
+            try:
+                from agent.agents.storyboard_agent import _placeholder_panels
+                img_bytes_list = _placeholder_panels(prompt, 1)
+                if img_bytes_list:
+                    img_path.write_bytes(img_bytes_list[0])
+            except Exception as e:
+                print(f"[init_db] Storyboard file creation notice: {e}")
+                
+    audio_path_wav = media_dir / "mood_music_scene1.wav"
+    audio_path_mp3 = media_dir / "mood_music_scene1.mp3"
+    if not audio_path_wav.exists() or not audio_path_mp3.exists():
+        try:
+            sample_rate = 22050
+            duration_sec = 6
+            buf = io.BytesIO()
+            with wave.open(buf, 'w') as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(sample_rate)
+                for i in range(sample_rate * duration_sec):
+                    t = i / float(sample_rate)
+                    freq = 140.0 + 10.0 * math.sin(2 * math.pi * 0.8 * t)
+                    sample = 0.35 * math.sin(2 * math.pi * freq * t) + 0.15 * math.sin(2 * math.pi * (freq * 1.5) * t)
+                    envelope = min(1.0, t / 0.4) * min(1.0, (duration_sec - t) / 0.4)
+                    val = int(sample * envelope * 32767)
+                    w.writeframes(struct.pack('<h', max(-32768, min(32767, val))))
+            wav_data = buf.getvalue()
+            if not audio_path_wav.exists():
+                audio_path_wav.write_bytes(wav_data)
+            if not audio_path_mp3.exists():
+                audio_path_mp3.write_bytes(wav_data)
+        except Exception as e:
+            print(f"[init_db] Audio file creation notice: {e}")
+
+
 async def init_db():
     """Create all tables (idempotent) and seed sample Dailies data if empty."""
     async with engine.begin() as conn:
@@ -542,6 +593,9 @@ async def init_db():
                 for a in actors:
                     db.add(a)
                 await db.commit()
+
+            # Ensure physical media files (.png, .mp3, .wav) exist on disk for demo project
+            _ensure_demo_media_files_exist()
 
             # Seed MediaAssets if empty for SCENE 1
             ma_res = await db.execute(select(MediaAsset).where(MediaAsset.scene_id == all_scenes["SCENE 1"]))

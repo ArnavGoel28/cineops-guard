@@ -157,9 +157,12 @@ def _normalize_media_uri(uri: str) -> str:
     if not uri:
         return uri
     if uri.startswith("http://") or uri.startswith("https://") or uri.startswith("gs://"):
+        if "localhost:8080/media/" in uri or "127.0.0.1:8080/media/" in uri:
+            filename = Path(uri).name
+            return f"/media/{filename}"
         return uri
     filename = Path(uri).name
-    return f"http://localhost:8080/media/{filename}"
+    return f"/media/{filename}"
 
 
 # ── Request/Response models ───────────────────────────────────────────

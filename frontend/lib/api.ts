@@ -3,6 +3,17 @@
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 
+export function getMediaUrl(url: string | undefined): string {
+  if (!url) return "";
+  if (url.startsWith("http://localhost:8080")) {
+    return url.replace("http://localhost:8080", API_URL);
+  }
+  if (url.startsWith("/")) {
+    return `${API_URL}${url}`;
+  }
+  return url;
+}
+
 async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     headers: { "Content-Type": "application/json", ...options?.headers },

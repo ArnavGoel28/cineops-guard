@@ -8,6 +8,7 @@ import {
   pollJob,
   listScenes,
   Dailies,
+  getMediaUrl,
 } from "@/lib/api";
 import {
   Video,
@@ -328,7 +329,7 @@ export default function DailiesPage() {
 
               {activeDailies ? (
                 <div className="rounded-xl overflow-hidden border border-[#27272f] bg-black aspect-video relative group">
-                  <video src={activeDailies.video_uri} controls className="w-full h-full object-contain" />
+                  <video src={getMediaUrl(activeDailies.video_uri)} controls className="w-full h-full object-contain" />
                 </div>
               ) : (
                 <div className="aspect-video bg-[#181824] rounded-xl border border-dashed border-[#27272f] flex flex-col items-center justify-center p-6 text-center">

@@ -1,6 +1,6 @@
 "use client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getScene, getComplianceHistory, checkScene, overrideCompliance, listMediaAssets, generateStoryboard, generateMusic, approveMediaAsset, pollJob } from "@/lib/api";
+import { getScene, getComplianceHistory, checkScene, overrideCompliance, listMediaAssets, generateStoryboard, generateMusic, approveMediaAsset, pollJob, getMediaUrl } from "@/lib/api";
 import { StatusBadge } from "@/components/StatusBadge";
 import { stuntTypeLabel, stuntTypeBadge, formatDateTime, cn } from "@/lib/utils";
 import { Shield, ImageIcon, Music, FileText, RefreshCw, CheckCircle, AlertTriangle, Loader2, ThumbsUp } from "lucide-react";
@@ -56,21 +56,21 @@ export default function SceneDetailPage({ params }: { params: Params }) {
 
   const runCheck = useMutation({
     mutationFn: () => checkScene(scene!.scene_number),
-    onSuccess: () => { 
-      qc.invalidateQueries({ queryKey: ["scene"] }); 
-      qc.invalidateQueries({ queryKey: ["scenes"] }); 
-      qc.invalidateQueries({ queryKey: ["compliance-history"] }); 
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["scene"] });
+      qc.invalidateQueries({ queryKey: ["scenes"] });
+      qc.invalidateQueries({ queryKey: ["compliance-history"] });
     },
   });
 
   const doOverride = useMutation({
     mutationFn: () => overrideCompliance(checks[0]?.id, overrideReason),
-    onSuccess: () => { 
-      setOverrideMode(false); 
-      setOverrideReason(""); 
-      qc.invalidateQueries({ queryKey: ["scene"] }); 
-      qc.invalidateQueries({ queryKey: ["scenes"] }); 
-      qc.invalidateQueries({ queryKey: ["compliance-history"] }); 
+    onSuccess: () => {
+      setOverrideMode(false);
+      setOverrideReason("");
+      qc.invalidateQueries({ queryKey: ["scene"] });
+      qc.invalidateQueries({ queryKey: ["scenes"] });
+      qc.invalidateQueries({ queryKey: ["compliance-history"] });
     },
   });
 
@@ -278,9 +278,9 @@ export default function SceneDetailPage({ params }: { params: Params }) {
               {storyboards.map(asset => (
                 <div key={asset.id} className={cn("rounded-xl border overflow-hidden bg-[#18181f]", asset.approved ? "border-emerald-500/40" : "border-[#27272f]")}>
                   <div className="aspect-video bg-[#0d0d12] relative overflow-hidden group">
-                    <img 
-                      src={asset.storage_uri} 
-                      alt={asset.prompt_used || "Storyboard Panel"} 
+                    <img
+                      src={getMediaUrl(asset.storage_uri)}
+                      alt={asset.prompt_used || "Storyboard Panel"}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     {asset.approved && (
@@ -348,7 +348,7 @@ export default function SceneDetailPage({ params }: { params: Params }) {
                     )}
                     {asset.approved && <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />}
                   </div>
-                  <audio controls src={asset.storage_uri} className="w-full h-9 rounded-lg focus:outline-none" />
+                  <audio controls src={getMediaUrl(asset.storage_uri)} className="w-full h-9 rounded-lg focus:outline-none" />
                 </div>
               ))}
             </div>
