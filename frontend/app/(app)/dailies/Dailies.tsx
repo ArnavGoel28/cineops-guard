@@ -15,8 +15,13 @@ export function Dailies() {
   const [selected, setSelected] = useState<string>();
   return (
     <>
-      <PageHeader title="Dailies" note="AI marks moments worth a second look. A clip with no flags has not been proven safe, and nothing here changes a scene's status." />
-      {can("dailies:upload") && (scenes.data?.length ?? 0) > 0 && <UploadTake scenes={scenes.data!} onUploaded={setSelected} />}
+      <PageHeader title="Dailies" note="AI points at moments to check. No flags does not mean safe." />
+      {can("dailies:upload") && clips.data && (scenes.data?.length ?? 0) > 0 && (
+        <details open={clips.data.length === 0} className="mb-8 rounded-sm border border-line bg-surface">
+          <summary className="px-4 py-3 font-medium">Upload a take</summary>
+          <UploadTake scenes={scenes.data!} onUploaded={setSelected} />
+        </details>
+      )}
       <Result of={clips} empty="No takes uploaded yet.">
         {(all) => {
           const clip = all.find((c) => c.id === selected) ?? all[0];
@@ -38,19 +43,19 @@ function UploadTake({ scenes, onUploaded }: { scenes: Scene[]; onUploaded: (id: 
   const send = useChange(({ scene, file }: { scene: string; file: File }) =>
     upload<{ dailies_id: string; job_id: string }>(`/dailies/upload?scene_id=${scene}`, file, setProgress), (r) => onUploaded(r.dailies_id));
   return (
-    <form className="mb-10 space-y-4 border-b border-line pb-8" onSubmit={(e) => {
+    <form className="space-y-4 border-t border-line p-4" onSubmit={(e) => {
       e.preventDefault();
       const form = new FormData(e.currentTarget);
       send.mutate({ scene: String(form.get("scene")), file: form.get("file") as File });
     }}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Select label="Scene" name="scene">{scenes.map((s) => <option key={s.id} value={s.id}>{s.scene_number} {s.header}</option>)}</Select>
-        <Field label="Video" hint="MP4, MOV or WebM. It is sent to Google Gemini for review.">
+        <Field label="Video" hint="MP4, MOV or WebM. Google Gemini reviews it.">
           {(id) => <input type="file" name="file" accept="video/mp4,video/quicktime,video/webm" required className="control" {...id} />}
         </Field>
       </div>
       <ErrorNote error={send.error} />
-      {send.isPending && <progress className="w-full accent-(--fg)" value={progress} aria-label="Upload progress" />}
+      {send.isPending && <progress className="w-full accent-(--accent)" value={progress} aria-label="Upload progress" />}
       <Button type="submit" busy={send.isPending}>Upload take</Button>
     </form>
   );
@@ -76,7 +81,7 @@ function Take({ clip }: { clip: Clip }) {
     void video.current.play();
   };
   const Time = ({ at }: { at?: string }) => at
-    ? <button type="button" className="link min-h-8 font-mono text-sm" onClick={() => jump(at)} aria-label={`Play from ${at}`}>{at}</button> : null;
+    ? <button type="button" className="link min-h-8 text-sm font-medium tabular-nums" onClick={() => jump(at)} aria-label={`Play from ${at}`}>{at}</button> : null;
   /** A tone note belongs to the last line that started before it. */
   const tonesFor = (index: number) => tones.filter((t) => {
     const at = seconds(t.timestamp);
@@ -88,7 +93,7 @@ function Take({ clip }: { clip: Clip }) {
   return (
     <div className="grid gap-8 lg:grid-cols-[3fr_2fr]">
       <div className="space-y-6">
-        <video ref={video} controls preload="metadata" src={media(clip.video_uri)} className="aspect-video w-full bg-black">
+        <video ref={video} controls preload="metadata" src={media(clip.video_uri)} className="aspect-video w-full rounded-sm bg-black">
           {clip.captions_uri?.endsWith(".vtt") && <track kind="captions" src={media(clip.captions_uri)} default label="Captions" />}
         </video>
         {!reviewed && (job ? <JobProgress id={job.id} working="Reviewing this take." /> : <p className="text-muted">This take has not been reviewed.</p>)}
@@ -96,7 +101,7 @@ function Take({ clip }: { clip: Clip }) {
           <section>
             <h2 className="mb-2">Possible hazards</h2>
             {clip.safety_hazard_flags === null ? <p className="text-muted">Hazards were not reviewed for this take.</p>
-              : hazards.length === 0 ? <p className="text-muted">The review flagged none. Watch the take before relying on that.</p> : (
+              : hazards.length === 0 ? <p className="text-muted">None flagged. Watch the take before relying on that.</p> : (
                 <ul className="border-t border-line">
                   {hazards.map((h, i) => (
                     <li key={i} className="grid grid-cols-[4rem_1fr] gap-3 border-b border-line py-3">

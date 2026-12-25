@@ -9,7 +9,9 @@ Finished 2026-12-25. The state before it is in [audit/](audit/).
 - **Accounts.** Every endpoint except sign-in, password reset and health needs a session. Before, anyone could override a block.
 - **AI.** Invented results are gone. Scene text is no longer sent to an undisclosed image service.
 - **Assistant.** Streaming chat with saved history, read-only lookups, and actions that need confirmation.
-- **Website.** Rebuilt on one design system, with dark and light themes and phone layouts.
+- **Website.** Rebuilt on one design system, with light and dark themes and phone layouts. It borrows the documents a crew already reads:
+  a call sheet, a stripboard with the standard day and night colours, a slate per scene and screenplay pages. Colours are set at the top of
+  `frontend/app/globals.css`.
 - **Operations.** Migrations, saved jobs, structured logs, health checks, tests in the pipeline, non-root containers.
 
 No endpoint was removed. Differences for other clients:

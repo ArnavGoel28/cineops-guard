@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { Screenplay, sceneNo } from "@/components/film";
 import { Button, Checkbox, ErrorNote, Input, PageHeader, Result, Select } from "@/components/ui";
 import { api, dateTime, type Rehearsal, type Scene } from "@/lib/api";
 import { useCan, useChange, useProduction, useScenes } from "@/lib/hooks";
@@ -13,11 +14,11 @@ export function RehearsalScreen() {
   const scenes = useScenes();
   return (
     <>
-      <PageHeader title="Rehearsal" note="Run your lines with an AI scene partner that listens and answers aloud." />
-      <Result of={scenes} empty="Scenes from this production will appear here once they are added.">
+      <PageHeader title="Rehearsal" note="Your lines are highlighted. An AI partner reads the rest aloud." />
+      <Result of={scenes} empty="No scenes yet.">
         {(all) => {
           const playable = all.filter((s) => s.characters.length > 0);
-          return playable.length ? <Room scenes={playable} /> : <p className="text-muted">None of the scenes in {production.name} have characters yet. Script intake adds them.</p>;
+          return playable.length ? <Room scenes={playable} /> : <p className="text-muted">No scene in {production.name} has characters yet. They come in with a script.</p>;
         }}
       </Result>
       {scenes.data && <Past scenes={scenes.data} />}
@@ -74,24 +75,19 @@ function Room({ scenes }: { scenes: Scene[] }) {
         <Select label="You play" value={character} disabled={state !== "idle"} onChange={(e) => setCharacter(e.target.value)}>
           {scene.characters.map((c) => <option key={c}>{c}</option>)}
         </Select>
-        <Checkbox label="Use my microphone" hint="Headphones stop the partner hearing itself" checked={useMic} disabled={state !== "idle"} onChange={(e) => setUseMic(e.target.checked)} />
+        <Checkbox label="Use my microphone" hint="Headphones help" checked={useMic} disabled={state !== "idle"} onChange={(e) => setUseMic(e.target.checked)} />
         {state === "idle" ? <Button className="w-full" onClick={start}>Start rehearsal</Button>
           : <Button className="w-full" look="secondary" busy={state !== "live"} onClick={() => { setState("ending"); live.current?.end(); }}>End and get notes</Button>}
         <p role="status" className="text-sm text-muted">
-          {{ idle: "Up to 14 minutes per session. The transcript is saved; the audio is not.", connecting: "Connecting…", live: useMic ? "Listening. Say your first line." : "Connected. Type your first line.", ending: "Writing notes…" }[state]}
+          {{ idle: "Up to 14 minutes. The transcript is saved, the audio is not.", connecting: "Connecting…", live: useMic ? "Listening. Say your first line." : "Connected. Type your first line.", ending: "Writing notes…" }[state]}
         </p>
         <ErrorNote error={error} />
       </div>
       <div className="min-w-0 space-y-6">
         {lines.length > 0 ? (
-          <ol className="space-y-3" aria-label="Live transcript">{lines.map((l, i) => <li key={i}><span className="block text-sm text-muted">{l.speaker}</span>{l.text}</li>)}</ol>
+          <ol className="space-y-5 rounded-sm border border-line bg-int-day px-5 py-8 font-script text-ink sm:px-12" aria-label="Live transcript">{lines.map((l, i) => <li key={i} className="mx-auto max-w-[36ch]"><span className="block pl-[30%] uppercase">{l.speaker}</span>{l.text}</li>)}</ol>
         ) : (
-          <div className="space-y-3">
-            <h2>{scene.header}</h2>
-            {scene.dialogue_script.length ? scene.dialogue_script.map((l, i) => (
-              <p key={i} className={l.speaker?.toUpperCase() === character.toUpperCase() ? "font-medium" : "text-muted"}><span className="mr-2 font-mono text-sm">{l.speaker}</span>{l.text}</p>
-            )) : <p className="text-muted">No dialogue is recorded for this scene, so the partner will improvise from the description.</p>}
-          </div>
+          <Screenplay scene={scene} mine={character} />
         )}
         {state === "live" && (
           <form className="flex items-end gap-2" onSubmit={(e) => {
@@ -124,7 +120,7 @@ function Past({ scenes }: { scenes: Scene[] }) {
               {done.map((s) => (
                 <li key={s.id} className="border-b border-line">
                   <details>
-                    <summary className="flex gap-5 py-3"><span className="font-mono">{scenes.find((x) => x.id === s.scene_id)?.scene_number}</span><span className="text-muted">{dateTime(s.started_at)}</span></summary>
+                    <summary className="flex gap-5 py-3"><span className="slate-type text-xl">{sceneNo(scenes.find((x) => x.id === s.scene_id)?.scene_number ?? "")}</span><span className="text-muted">{dateTime(s.started_at)}</span></summary>
                     <div className="max-w-prose space-y-4 pb-5">
                       {s.summary && <p className="whitespace-pre-wrap">{s.summary}</p>}
                       {s.transcript && <p className="whitespace-pre-wrap border-t border-line pt-4 text-sm text-muted">{s.transcript}</p>}

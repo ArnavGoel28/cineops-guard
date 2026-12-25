@@ -7,7 +7,7 @@ import type { Me } from "@/lib/api";
 import { Button, ErrorNote } from "./ui";
 
 export function AuthPage({ title, children }: { title: string; children: ReactNode }) {
-  return <div className="mx-auto max-w-sm py-14 sm:py-20"><h1 className="mb-6">{title}</h1>{children}</div>;
+  return <div className="mx-auto my-12 max-w-sm overflow-hidden rounded-sm border border-line bg-surface sm:my-20"><div className="clapper h-5" aria-hidden /><div className="p-6"><h1 className="mb-6">{title}</h1>{children}</div></div>;
 }
 
 /** Submits, then opens the app as the person the server says is signed in. */

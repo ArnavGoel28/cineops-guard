@@ -1,5 +1,14 @@
 import { expect, test } from "@playwright/test";
+import { needs, paperOf } from "../components/film";
 import { expectAccessible, signIn } from "./helpers";
+
+test("strips get the standard colours and short labels", () => {
+  expect(["INT. BAR - DAY", "EXT. ROAD — DAY", "INT. BAR - NIGHT", "EXT. GORGE — EVENING", "EXT. ROOF - DAWN", "INT. NIGHTCLUB - DAY", ""].map(paperOf))
+    .toEqual(["int-day", "ext-day", "int-night", "ext-night", "dawn", "int-day", "int-day"]);
+  expect(needs(["Forecast wind 32.5 km/h exceeds the 25 km/h limit for high fall.", "Only 0 of 2 required crew sign-offs.",
+    "Missing required equipment: crash pad, safety harness.", "Something new."]))
+    .toEqual(["Wind 32.5 / 25 km/h", "Sign-offs 0 / 2", "Crash pad", "Safety harness", "Something new."]);
+});
 
 test("a signed-out visitor is sent to sign in and then back", async ({ page }) => {
   await page.goto("/schedule");
@@ -20,7 +29,7 @@ test("a blocked scene is fixed, approved, and lapses when it changes", async ({ 
   await expect(page.getByRole("status").filter({ hasText: "Checked 6 scenes: 4 approved, 2 blocked." })).toBeVisible();
 
   await page.getByRole("link", { name: "SCENE 5" }).click();
-  await expect(page.getByText("Missing required equipment: oxygen onset.").first()).toBeVisible();
+  await expect(page.locator("dl > div").filter({ hasText: "Oxygen onset" })).toContainText("Missing");
   await expect(page.getByRole("button", { name: "Override" })).toHaveCount(0); // not this role's call
 
   await page.getByRole("button", { name: "Edit scene" }).click();
@@ -28,7 +37,7 @@ test("a blocked scene is fixed, approved, and lapses when it changes", async ({ 
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("changed after the last check")).toBeVisible();
   await page.getByRole("button", { name: "Run check" }).click();
-  await expect(page.getByText("Every requirement was met")).toBeVisible();
+  await expect(page.getByText("Every requirement met")).toBeVisible();
 
   await page.getByRole("button", { name: "Edit scene" }).click();
   await page.getByLabel("Forecast wind (km/h)").fill("80");
@@ -68,7 +77,7 @@ test("an admin invites someone, who sets a password and gets only their role's a
   await invited.goto("/admin");
   await expect(invited.getByText("Only admins can use this page.")).toBeVisible();
   await invited.goto("/schedule");
-  await expect(invited.getByRole("table")).toBeVisible();
+  await expect(invited.getByRole("link", { name: "SCENE 1" })).toBeVisible();
   await expect(invited.getByRole("button", { name: "Check all scenes" })).toHaveCount(0);
   await context.close();
 });
@@ -102,6 +111,7 @@ test("AI features without a key say so instead of inventing a result", async ({ 
 
 test("signing out ends the session", async ({ page }) => {
   await signIn(page, "actor");
+  await page.getByText("Account", { exact: true }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/login/);
   await page.goto("/dashboard");

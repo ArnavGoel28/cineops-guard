@@ -15,7 +15,7 @@ type StreamEvent =
   | { type: "action"; action: Action } | { type: "done" } | { type: "error"; message: string };
 
 const QUESTIONS = ["Which scenes are blocked, and why?", "What does a high fall need before it can be approved?", "What is scheduled next?"];
-const LOOKUPS: Record<string, string> = { find_scenes: "Looking through the schedule", get_scene: "Reading the scene", get_check_history: "Reading past checks", get_safety_rules: "Reading the safety rules" };
+const LOOKUPS: Record<string, string> = { find_scenes: "Looking through the board", get_scene: "Reading the scene", get_check_history: "Reading past checks", get_safety_rules: "Reading the safety rules" };
 
 async function* events(message: string, production: string, thread?: string): AsyncGenerator<StreamEvent> {
   const response = await send("/chat", "POST", { message, production_id: production, session_id: thread ?? null });
@@ -36,7 +36,7 @@ export function Assistant() {
   const threads = useQuery({ queryKey: ["threads"], queryFn: () => api<Thread[]>("/chat/threads") });
   return (
     <>
-      <PageHeader title="Assistant" note="Ask about the schedule, checks and safety rules. It looks answers up in your production and can suggest actions for you to confirm." />
+      <PageHeader title="Assistant" note="Nothing changes until you confirm it." />
       <div className="grid gap-8 lg:grid-cols-[1fr_14rem]">
         <Conversation threadId={threadId} setThreadId={setThreadId} />
         <aside className="space-y-3 border-t border-line pt-5 lg:border-t-0 lg:pt-0">
@@ -104,7 +104,7 @@ function Conversation({ threadId, setThreadId }: { threadId?: string; setThreadI
       <div className="min-h-72 space-y-5">
         {threadId && !detail && <Result of={thread}>{() => null}</Result>}
         {!threadId && !live && (
-          <ul className="space-y-1">{QUESTIONS.map((q) => <li key={q}><button type="button" className="link py-1.5 text-left" onClick={() => ask(q)}>{q}</button></li>)}</ul>
+          <ul className="grid gap-px overflow-hidden rounded-sm border border-line bg-line">{QUESTIONS.map((q) => <li key={q}><button type="button" className="w-full bg-surface px-4 py-4 text-left text-lg hover:bg-raised" onClick={() => ask(q)}>{q}</button></li>)}</ul>
         )}
         {items.map((i) => <div key={i.key}>{i.node}</div>)}
         {live && <>
@@ -120,15 +120,15 @@ function Conversation({ threadId, setThreadId }: { threadId?: string; setThreadI
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
         <Button type="submit" busy={Boolean(live)}>Send</Button>
       </form>
-      <p className="text-xs text-muted">Answers come from Google Gemini and can be wrong. The scene page always shows the real status.</p>
+      <p className="text-xs text-muted">Google Gemini writes the answers and can be wrong. Trust the status on the scene.</p>
     </div>
   );
 }
 
 function Bubble({ role, text }: { role: "user" | "assistant"; text: string }) {
   return role === "user"
-    ? <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-sm bg-raised px-3 py-2"><span className="sr-only">You: </span>{text}</p>
-    : <p className="max-w-prose whitespace-pre-wrap break-words"><span className="sr-only">Assistant: </span>{text}</p>;
+    ? <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-sm bg-accent px-3.5 py-2 text-on-accent"><span className="sr-only">You: </span>{text}</p>
+    : <p className="max-w-prose whitespace-pre-wrap break-words rounded-sm border border-line bg-surface px-4 py-3"><span className="sr-only">Assistant: </span>{text}</p>;
 }
 
 function describe({ status, result }: Action): string {
@@ -143,7 +143,7 @@ function describe({ status, result }: Action): string {
 function ActionCard({ action }: { action: Action }) {
   const answer = useChange((reply: "confirm" | "decline") => api(`/chat/actions/${action.id}/${reply}`, "POST"));
   return (
-    <div className="max-w-prose rounded-sm border border-control p-4">
+    <div className="max-w-prose rounded-sm border-2 border-accent bg-surface p-4">
       <p className="font-medium">{action.summary}</p>
       {action.status === "pending" ? (
         <div className="mt-3 flex flex-wrap gap-2">

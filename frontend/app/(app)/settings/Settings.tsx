@@ -30,7 +30,7 @@ function Profile({ me }: { me: Me }) {
 }
 
 function Theme() {
-  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? "dark");
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? "light");
   return (
     <section className="space-y-4">
       <h2>Appearance</h2>

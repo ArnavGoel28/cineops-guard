@@ -39,8 +39,8 @@ export function Storyboard({ scene }: { scene: Scene }) {
               <li key={p.id}>
                 {/* Private files behind the session cookie, so the image optimizer cannot fetch them. */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={media(p.storage_uri)} alt={`Storyboard panel: ${p.prompt_used ?? scene.description}`} loading="lazy" className="aspect-video w-full bg-raised object-cover" />
-                <div className="mt-2 flex min-h-10 flex-wrap items-center justify-between gap-2 text-sm"><span className="font-mono">Panel {i + 1}</span><Approval asset={p} /></div>
+                <img src={media(p.storage_uri)} alt={`Storyboard panel: ${p.prompt_used ?? scene.description}`} loading="lazy" className="aspect-video w-full rounded-sm bg-raised object-cover" />
+                <div className="mt-2 flex min-h-10 flex-wrap items-center justify-between gap-2 text-sm"><span className="slate-type text-lg">Panel {i + 1}</span><Approval asset={p} /></div>
               </li>
             ))}
           </ol>

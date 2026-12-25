@@ -1,7 +1,7 @@
 """
 Sample data for trying the app:  python -m db.seed
 
-Adds "OPERATION AGNI (sample)" with six scenes and no safety checks, so you can run them yourself. Set
+Adds "OPERATION AGNI (sample)" with six scenes over the next two days and no safety checks, so you can run them yourself. Set
 DEMO_PASSWORD to also add one account per role (admin@demo.cineops, safety@..., ad@..., dir@..., sound@...,
 actor@...). Running it again changes nothing. The API runs it at startup when SEED_DEMO=true.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from datetime import date, timedelta
 
 from sqlalchemy import select
 
@@ -46,8 +47,9 @@ async def seed_demo() -> None:
             db.add(production)
             await db.flush()
             cast: dict[str, dict] = {}
-            for data in json.loads((DATA_DIR / "demo_production.json").read_text(encoding="utf-8")):
-                scene = Scene(production_id=production.id, **data)
+            for i, data in enumerate(json.loads((DATA_DIR / "demo_production.json").read_text(encoding="utf-8"))):
+                day = date.today() + timedelta(days=1 + i // 3)  # three scenes a day, from tomorrow
+                scene = Scene(production_id=production.id, shoot_date=day, **data)
                 db.add(scene)
                 await db.flush()
                 for name in scene.characters:

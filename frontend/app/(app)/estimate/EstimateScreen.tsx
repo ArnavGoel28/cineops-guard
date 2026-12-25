@@ -17,7 +17,7 @@ export function EstimateScreen() {
   const result = estimate.data;
   return (
     <>
-      <PageHeader title="Box-office estimate" note="A fixed formula with hand-picked weights. It has not been tested against real box-office results, so do not use it to make a financial decision." />
+      <PageHeader title="Box office" note="A rough formula, never tested against real results. Not for financial decisions." />
       <div className="grid gap-10 lg:grid-cols-2">
         <form className="space-y-4" onSubmit={(e) => {
           e.preventDefault();
@@ -48,12 +48,12 @@ export function EstimateScreen() {
         <section aria-live="polite">
           {result ? (
             <div className="space-y-5">
-              <div><p className="text-muted">Worldwide gross</p><p className="text-4xl font-semibold">{dollars(result.predicted_revenue_usd)}</p>
+              <div><p className="text-muted">Worldwide gross</p><p className="slate-type mt-1 text-7xl">{dollars(result.predicted_revenue_usd)}</p>
                 <p className="mt-1 text-muted">Between {dollars(result.revenue_range_min)} and {dollars(result.revenue_range_max)}. {result.predicted_roi_multiple.toFixed(2)} times the budget ({result.roi_category.toLowerCase()}).</p></div>
               <table><caption className="pb-2 text-left font-semibold">What moved it most</caption>
-                <tbody>{result.feature_drivers.map((d) => <tr key={d.feature}><th scope="row" className="text-[0.9375rem] font-normal text-fg">{d.feature}</th><td className="text-right font-mono">{d.impact_formatted}</td></tr>)}</tbody></table>
+                <tbody>{result.feature_drivers.map((d) => <tr key={d.feature}><th scope="row" className="text-[0.9375rem] font-normal text-fg">{d.feature}</th><td className="text-right tabular-nums">{d.impact_formatted}</td></tr>)}</tbody></table>
             </div>
-          ) : <p className="text-muted">Fill in the film to see an estimate.</p>}
+          ) : <p className="text-muted">Your estimate appears here.</p>}
         </section>
       </div>
     </>

@@ -3,8 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { needs, Screenplay, Slate, stuntName } from "@/components/film";
 import { SceneForm } from "@/components/SceneForm";
-import { Button, ConfirmButton, Dialog, ErrorNote, PageHeader, Result, StatusText, TabLinks, Textarea, useTab } from "@/components/ui";
+import { Button, ConfirmButton, Dialog, ErrorNote, Result, StatusText, TabLinks, Textarea, useTab } from "@/components/ui";
 import { api, dateTime, named, shootDay, statusOf, type Check, type Scene } from "@/lib/api";
 import { useCan, useChange, useRules } from "@/lib/hooks";
 import { Dialogue, Music, Storyboard } from "./SceneMedia";
@@ -24,19 +25,22 @@ function SceneDetail({ scene }: { scene: Scene }) {
   const archive = useChange(() => api(`/scenes/${scene.id}`, "DELETE"), () => router.replace("/schedule"));
   return (
     <>
-      <PageHeader title={<><span className="font-mono text-[0.8em] font-medium">{scene.scene_number}</span> {scene.header}</>}
-        note={[shootDay(scene.shoot_date), scene.location].filter(Boolean).join(" · ")}>
-        {can("scene:write") && <>
+      <Slate number={scene.scene_number} title={scene.header || "No slugline"} status={<StatusText status={statusOf(scene)} />} facts={[
+        ["Shoot day", shootDay(scene.shoot_date)], ["Stunt", stuntName(scene.stunt_type)],
+        ["Location", scene.location || "Not set"], ["Cast", scene.characters.length || "None"],
+      ]} />
+      <div className="mt-3 flex flex-wrap items-start justify-between gap-x-6">
+        <div className="min-w-0 grow"><TabLinks tabs={TABS} label="Scene sections" /></div>
+        {can("scene:write") && <div className="mb-5 flex gap-2">
           <Button look="secondary" onClick={() => setEditing(true)}>Edit scene</Button>
           <ConfirmButton label="Archive" title={`Archive ${scene.scene_number}?`} confirm="Archive scene" action={archive}
-            body="It leaves the schedule and cannot be restored from this screen. Its safety history is kept." />
-        </>}
-      </PageHeader>
-      <TabLinks tabs={TABS} label="Scene sections" />
+            body="It leaves the stripboard and cannot be restored from this screen. Its safety history is kept." />
+        </div>}
+      </div>
       {tab === "safety" && <Safety scene={scene} />}
       {tab === "storyboard" && <Storyboard scene={scene} />}
       {tab === "audio" && <div className="space-y-12"><Music scene={scene} /><Dialogue scene={scene} /></div>}
-      {tab === "script" && <Script scene={scene} />}
+      {tab === "script" && <div className="mx-auto max-w-3xl"><Screenplay scene={scene} /></div>}
       {editing && <Dialog title={`Edit ${scene.scene_number}`} onClose={() => setEditing(false)}><SceneForm scene={scene} onSaved={() => setEditing(false)} /></Dialog>}
     </>
   );
@@ -51,44 +55,42 @@ function Safety({ scene }: { scene: Scene }) {
   const overridden = history.data?.find((c) => c.id === scene.latest_check_id && c.overridden_by_name);
 
   return (
-    <div className="space-y-10">
-      <section aria-live="polite">
-        <StatusText status={status} className="text-3xl" />
-        {status === "unchecked" && <p className="mt-2 text-muted">{scene.check_outdated ? "The scene or its rule changed after the last check, so that result no longer counts." : "No safety check has been run."}</p>}
-        {status === "blocked" && <ul className="mt-3 space-y-1.5">{scene.latest_violations.map((v) => <li key={v}>{v}</li>)}</ul>}
-        {status === "approved" && <p className="mt-2 text-muted">{overridden ? `Overridden by ${overridden.overridden_by_name}: ${overridden.override_reason}` : `Every requirement was met on ${dateTime(scene.last_checked_at!)}.`}</p>}
-        <div className="mt-5 flex flex-wrap gap-2">
-          {can("check:run") && <Button busy={check.isPending} onClick={() => check.mutate()}>{status === "unchecked" ? "Run check" : "Check again"}</Button>}
-          {status === "blocked" && can("check:override") && <Override scene={scene} />}
-        </div>
-        <div className="mt-3"><ErrorNote error={check.error} /></div>
-      </section>
-
+    <div className="space-y-8">
       <section>
-        <h2 className="mb-2">{named(scene.stunt_type)}: what the rule asks for</h2>
+        <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-3">
+          {can("check:run") && <Button busy={check.isPending} onClick={() => check.mutate()}>{status === "unchecked" ? "Run check" : "Check again"}</Button>}
+          {status === "blocked" && can("check:override") && <Override scene={scene} disabled={check.isPending} />}
+          <p aria-live="polite">
+            {status === "unchecked" && (scene.check_outdated ? "The scene or its rule changed after the last check." : "Never checked.")}
+            {status === "approved" && (overridden ? `Overridden by ${overridden.overridden_by_name}: ${overridden.override_reason}` : `Every requirement met, ${dateTime(scene.last_checked_at!)}`)}
+          </p>
+        </div>
+        <ErrorNote error={check.error} />
         <Result of={rules}>
           {(all) => {
             const rule = all.find((r) => r.stunt_type === scene.stunt_type);
-            if (!rule) return <p className="text-muted">There is no rule for this stunt type, so the scene cannot be approved. Edit the scene and choose a type that has one.</p>;
-            const yes = (v: boolean) => (v ? "Confirmed" : "Not confirmed");
+            if (!rule) return <p className="rounded-sm border border-blocked bg-surface p-4">No safety rule for {named(scene.stunt_type).toLowerCase()}. Edit the scene and pick a stunt type that has one.</p>;
             const wind = scene.forecast_wind_kmh;
-            const rows: [string, string, string, boolean][] = [
-              ["Stunt coordinator", rule.requires_stunt_coordinator ? "Required" : "Not required", yes(scene.stunt_coordinator_assigned), !rule.requires_stunt_coordinator || scene.stunt_coordinator_assigned],
-              ["Medic on set", rule.requires_medic_onset ? "Required" : "Not required", yes(scene.medic_onset), !rule.requires_medic_onset || scene.medic_onset],
-              ["Wind", `Up to ${rule.max_wind_speed_kmh} km/h`, wind === null ? "Not set" : `${wind} km/h`, wind === null ? rule.stunt_type === "none" : wind <= rule.max_wind_speed_kmh],
-              ["Crew sign-offs", `At least ${rule.min_crew_signoffs}`, String(scene.crew_signoffs), scene.crew_signoffs >= rule.min_crew_signoffs],
+            const have = (needed: boolean, confirmed: boolean) => (confirmed ? "Confirmed" : needed ? "Missing" : "Not needed");
+            const cells: [string, string, string, boolean][] = [
+              ["Stunt coordinator", have(rule.requires_stunt_coordinator, scene.stunt_coordinator_assigned), "", !rule.requires_stunt_coordinator || scene.stunt_coordinator_assigned],
+              ["Medic on set", have(rule.requires_medic_onset, scene.medic_onset), "", !rule.requires_medic_onset || scene.medic_onset],
+              ["Wind", wind === null ? "Not set" : `${wind} km/h`, `Limit ${rule.max_wind_speed_kmh}`, wind === null ? rule.stunt_type === "none" : wind <= rule.max_wind_speed_kmh],
+              ["Crew sign-offs", String(scene.crew_signoffs), `Needs ${rule.min_crew_signoffs}`, scene.crew_signoffs >= rule.min_crew_signoffs],
               ...rule.required_equipment.map((item): [string, string, string, boolean] => {
-                const have = scene.equipment_confirmed.includes(item);
-                return [named(item), "Required", yes(have), have];
+                const confirmed = scene.equipment_confirmed.includes(item);
+                return [named(item), have(true, confirmed), "", confirmed];
               }),
             ];
             return (
-              <table className="max-w-2xl">
-                <thead><tr><th scope="col">Item</th><th scope="col">Rule</th><th scope="col">Recorded</th></tr></thead>
-                <tbody>{rows.map(([item, need, have, met]) => (
-                  <tr key={item}><th scope="row" className="text-[0.9375rem] text-fg">{item}</th><td className="text-muted">{need}</td><td className={met ? "" : "font-medium text-blocked"}>{have}</td></tr>
-                ))}</tbody>
-              </table>
+              <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-sm border border-line bg-line sm:grid-cols-3">
+                {cells.map(([label, value, limit, met]) => (
+                  <div key={label} className={`px-4 py-4 last:odd:max-sm:col-span-2 ${met ? "bg-surface" : "bg-[#b3261a] text-white"}`}>
+                    <dt className={`flex justify-between gap-2 text-sm ${met ? "text-muted" : ""}`}>{label}<span>{limit}</span></dt>
+                    <dd className="slate-type mt-2 text-3xl">{value}</dd>
+                  </div>
+                ))}
+              </dl>
             );
           }}
         </Result>
@@ -106,7 +108,7 @@ function Safety({ scene }: { scene: Scene }) {
                     <StatusText status={c.status} />{" "}
                     <span className="text-muted">{c.overridden_by_name ? `by override, ${c.overridden_by_name}` : c.requested_by_name ? `checked by ${c.requested_by_name}` : ""}</span>
                     {c.override_reason && <p className="mt-1">Reason: {c.override_reason}</p>}
-                    {!c.overridden_by_name && c.violations.length > 0 && <p className="mt-1 text-sm text-muted">{c.violations.join(" ")}</p>}
+                    {!c.overridden_by_name && c.violations.length > 0 && <p className="mt-1 text-sm text-muted">{needs(c.violations).join(" · ")}</p>}
                   </div>
                 </li>
               ))}
@@ -118,12 +120,12 @@ function Safety({ scene }: { scene: Scene }) {
   );
 }
 
-function Override({ scene }: { scene: Scene }) {
+function Override({ scene, disabled }: { scene: Scene; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const override = useChange((reason: string) => api(`/compliance-checks/${scene.latest_check_id}/override`, "POST", { reason }), () => setOpen(false));
   return (
     <>
-      <Button look="danger" onClick={() => setOpen(true)}>Override</Button>
+      <Button look="danger" disabled={disabled} onClick={() => setOpen(true)}>Override</Button>
       {open && (
         <Dialog title={`Override the block on ${scene.scene_number}`} onClose={() => setOpen(false)}>
           <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); override.mutate(String(new FormData(e.currentTarget).get("reason"))); }}>
@@ -136,24 +138,5 @@ function Override({ scene }: { scene: Scene }) {
         </Dialog>
       )}
     </>
-  );
-}
-
-function Script({ scene }: { scene: Scene }) {
-  return (
-    <div className="max-w-prose space-y-6">
-      <p>{scene.description || <span className="text-muted">No description.</span>}</p>
-      {scene.dialogue_script.length > 0 ? (
-        <div className="space-y-4 font-mono text-sm">
-          {scene.dialogue_script.map((line, i) => line.speaker?.toUpperCase() === "ACTION" ? <p key={i}>{line.text}</p> : (
-            <div key={i} className="pl-[12%]">
-              <p className="pl-[18%]">{line.speaker}</p>
-              {line.pause_hint && <p className="pl-[9%] text-muted">({line.pause_hint})</p>}
-              <p className="max-w-[36ch]">{line.text}</p>
-            </div>
-          ))}
-        </div>
-      ) : <p className="text-muted">No dialogue recorded. Script intake fills this in.</p>}
-    </div>
   );
 }

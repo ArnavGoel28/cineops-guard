@@ -5,12 +5,12 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CheckAllButton, CheckAllResult, useCheckAll } from "@/components/CheckAll";
 import { SceneForm } from "@/components/SceneForm";
-import { Button, Dialog, Input, PageHeader, Result, Select, StatusText } from "@/components/ui";
+import { StripKey, Strips } from "@/components/film";
+import { Button, Dialog, Input, PageHeader, Result, Select } from "@/components/ui";
 import { plain, shootDay, statusOf, type Scene } from "@/lib/api";
-import { useCan, useProduction, useScenes } from "@/lib/hooks";
+import { useCan, useScenes } from "@/lib/hooks";
 
 export function Schedule() {
-  const production = useProduction();
   const router = useRouter();
   const can = useCan();
   const scenes = useScenes();
@@ -21,16 +21,19 @@ export function Schedule() {
 
   return (
     <>
-      <PageHeader title="Schedule" note={production.name}>
+      <PageHeader title="Stripboard">
         {can("scene:write") && <Button look="secondary" onClick={() => setAdding(true)}>Add scene</Button>}
         <CheckAllButton check={check} />
       </PageHeader>
       <CheckAllResult check={check} />
-      <div className="mb-6 grid max-w-xl gap-4 sm:grid-cols-2">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="grid grow grid-cols-2 gap-3 sm:max-w-md">
         <Input label="Find a scene" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
         <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">All</option><option value="blocked">Blocked</option><option value="unchecked">Not checked</option><option value="approved">Approved</option>
         </Select>
+        </div>
+        <StripKey />
       </div>
       <Result of={scenes} empty={<>No scenes yet. Add one, or start from a <Link className="link" href="/intake">script</Link>.</>}>
         {(all) => {
@@ -38,8 +41,9 @@ export function Schedule() {
           const shown = all.filter((s) => (!status || statusOf(s) === status)
             && [s.scene_number, s.header, s.location, plain(s.stunt_type), s.description].join(" ").toLowerCase().includes(words));
           const days = [...new Set(shown.map((s) => s.shoot_date))].sort((a, b) => (a ?? "9999").localeCompare(b ?? "9999"));
+          const shootDays = [...new Set(all.map((s) => s.shoot_date).filter(Boolean))].sort();
           if (!shown.length) return <p className="text-muted">No scenes match.</p>;
-          return <div className="space-y-9">{days.map((day) => <Day key={day} day={day} scenes={shown.filter((s) => s.shoot_date === day)} />)}</div>;
+          return <div className="space-y-7">{days.map((day) => <Day key={day} day={day} number={shootDays.indexOf(day) + 1} scenes={shown.filter((s) => s.shoot_date === day)} />)}</div>;
         }}
       </Result>
       {adding && <Dialog title="Add a scene" onClose={() => setAdding(false)}><SceneForm onSaved={(s) => router.push(`/scenes/${s.id}`)} /></Dialog>}
@@ -47,33 +51,15 @@ export function Schedule() {
   );
 }
 
-function Day({ day, scenes }: { day: string | null; scenes: Scene[] }) {
+function Day({ day, number, scenes }: { day: string | null; number: number; scenes: Scene[] }) {
+  const blocked = scenes.filter((s) => statusOf(s) === "blocked").length;
   return (
-    <table>
-      <caption className="border-b border-control pb-2 text-left text-lg font-semibold">{shootDay(day)}</caption>
-      <thead>
-        <tr>
-          <th scope="col" className="w-26">Scene</th><th scope="col">Slugline</th>
-          <th scope="col" className="hidden w-36 md:table-cell">Stunt</th><th scope="col" className="hidden w-24 lg:table-cell">Wind</th>
-          <th scope="col" className="w-26">Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        {scenes.map((s) => (
-          <tr key={s.id}>
-            <td><Link href={`/scenes/${s.id}`} className="link font-mono break-words">{s.scene_number}</Link></td>
-            <td>
-              <span className="font-medium">{s.header || "No slugline"}</span>
-              {s.location && <span className="block text-sm text-muted">{s.location}</span>}
-              <span className="block text-sm text-muted md:hidden">{plain(s.stunt_type)}</span>
-              {s.latest_violations.length > 0 && <span className="mt-1 block text-sm">{s.latest_violations.join(" ")}</span>}
-            </td>
-            <td className="hidden md:table-cell">{plain(s.stunt_type)}</td>
-            <td className="hidden lg:table-cell">{s.forecast_wind_kmh === null ? <span className="text-muted">Not set</span> : `${s.forecast_wind_kmh} km/h`}</td>
-            <td><StatusText status={statusOf(s)} /></td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <section>
+      <h2 className="slate-type mb-1.5 flex flex-wrap justify-between gap-x-6 rounded-sm bg-ink px-4 py-2.5 text-xl text-white ring-1 ring-line">
+        <span>{day ? `Day ${number} · ${shootDay(day)}` : "Not scheduled"}</span>
+        <span>{scenes.length} {scenes.length === 1 ? "scene" : "scenes"}{blocked > 0 && `, ${blocked} blocked`}</span>
+      </h2>
+      <Strips scenes={scenes} />
+    </section>
   );
 }

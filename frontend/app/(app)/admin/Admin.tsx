@@ -178,7 +178,7 @@ function Activity() {
           <li key={e.id} className="border-b border-line">
             <details>
               <summary className="grid gap-x-5 py-2.5 sm:grid-cols-[9rem_1fr_1fr]"><time className="text-muted" dateTime={e.created_at}>{dateTime(e.created_at)}</time><span>{e.user_name ?? "Unknown person"}</span><span>{named(e.action)}</span></summary>
-              <pre className="overflow-x-auto pb-4 font-mono text-xs text-muted">{JSON.stringify({ target: e.target_id, ...e.detail }, null, 2)}</pre>
+              <pre className="overflow-x-auto pb-4 font-script text-xs text-muted">{JSON.stringify({ target: e.target_id, ...e.detail }, null, 2)}</pre>
             </details>
           </li>
         ))}</ul>
@@ -197,7 +197,7 @@ function System() {
         <p className="text-muted">Sends one very small request to see whether the configured key works.</p>
         <Button look="secondary" busy={test.isPending} onClick={() => test.mutate()}>Test the connection</Button>
         <ErrorNote error={test.error ?? (test.data?.status === "error" ? test.data.message : null)} />
-        {test.data?.status === "success" && <p role="status">{test.data.message} Model: <span className="font-mono text-sm">{test.data.model}</span></p>}
+        {test.data?.status === "success" && <p role="status">{test.data.message} Model: <span className="font-script text-sm">{test.data.model}</span></p>}
       </section>
       <section className="space-y-3">
         <h2>Grafana</h2>

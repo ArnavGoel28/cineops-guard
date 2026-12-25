@@ -6,8 +6,8 @@ import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode
 import type { Status } from "@/lib/api";
 
 const BUTTON = {
-  primary: "bg-fg text-bg border-fg hover:bg-fg/85",
-  secondary: "border-control hover:bg-raised",
+  primary: "bg-accent text-on-accent border-accent hover:bg-accent/85",
+  secondary: "border-control bg-surface hover:bg-raised",
   danger: "border-blocked text-blocked hover:bg-blocked/10",
 };
 
@@ -48,22 +48,22 @@ export function Select({ label, hint, className = "", ...props }: ComponentProps
 export function Checkbox({ label, hint, ...props }: ComponentProps<"input"> & { label: string; hint?: ReactNode }) {
   return (
     <label className="flex min-h-10 items-start gap-2.5 py-1.5">
-      <input type="checkbox" className="mt-0.5 size-4.5 shrink-0 accent-(--fg)" {...props} />
+      <input type="checkbox" className="mt-0.5 size-4.5 shrink-0 accent-(--accent)" {...props} />
       <span>{label}{hint && <span className="block text-sm text-muted">{hint}</span>}</span>
     </label>
   );
 }
 
 const STATUS: Record<Status | "error", [string, string]> = {
-  approved: ["Approved", "text-approved"],
-  blocked: ["Blocked", "text-blocked"],
-  unchecked: ["Not checked", "text-unchecked"],
-  error: ["Check failed", "text-blocked"],
+  approved: ["Approved", "border-[#14532d] bg-[#14532d] text-white"],
+  blocked: ["Blocked", "border-[#b3261a] bg-[#b3261a] text-white"],
+  unchecked: ["Not checked", "border-dashed border-ink bg-int-day text-ink"],
+  error: ["Check failed", "border-[#b3261a] bg-int-day text-[#b3261a]"],
 };
 
 export function StatusText({ status, className = "" }: { status: Status | "error"; className?: string }) {
   const [label, colour] = STATUS[status];
-  return <span className={`font-semibold whitespace-nowrap ${colour} ${className}`}>{label}</span>;
+  return <span className={`slate-type inline-block w-fit whitespace-nowrap rounded-sm border px-2 py-1 ${colour} ${className}`}>{label}</span>;
 }
 
 export function ErrorNote({ error, retry }: { error: unknown; retry?: () => void }) {
@@ -93,7 +93,7 @@ export function Result<T>({ of, empty, children }: {
   of: { data?: T; error: unknown; isPending: boolean; refetch: () => unknown }; empty?: ReactNode; children: (data: T) => ReactNode;
 }) {
   if (of.data === undefined) return of.error ? <ErrorNote error={of.error} retry={() => of.refetch()} /> : <Loading />;
-  if (empty && Array.isArray(of.data) && of.data.length === 0) return <div className="border-y border-line py-8 text-muted">{empty}</div>;
+  if (empty && Array.isArray(of.data) && of.data.length === 0) return <div className="rounded-sm border border-dashed border-control px-5 py-12 text-center text-muted">{empty}</div>;
   return <>{of.error ? <ErrorNote error={of.error} retry={() => of.refetch()} /> : null}{children(of.data)}</>;
 }
 
@@ -160,7 +160,7 @@ export function TabLinks({ tabs, label }: { tabs: [string, string][]; label: str
     <nav aria-label={label} className="mb-6 flex gap-5 overflow-x-auto overflow-y-hidden border-b border-line">
       {tabs.map(([key, name]) => (
         <Link key={key} href={`${path}?tab=${key}`} scroll={false} aria-current={key === current ? "page" : undefined}
-          className="whitespace-nowrap border-b-2 border-transparent py-2.5 text-muted hover:text-fg aria-[current]:border-fg aria-[current]:font-medium aria-[current]:text-fg">
+          className="whitespace-nowrap border-b-2 border-transparent py-2.5 text-muted hover:text-fg aria-[current]:border-accent aria-[current]:font-medium aria-[current]:text-accent">
           {name}
         </Link>
       ))}
