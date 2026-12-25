@@ -16,10 +16,14 @@ from agent.mcp_client import DataError, mcp
 logger = logging.getLogger("cineops.compliance")
 
 
+def _plain(name: str) -> str:
+    return name.replace("_", " ")
+
+
 def find_violations(scene: dict, rule: dict | None) -> list[str]:
     stunt_type = scene.get("stunt_type") or "unclassified"
     if rule is None:
-        return [f"No safety rule exists for stunt type '{stunt_type}'. Choose a type that has a rule, "
+        return [f"No safety rule exists for stunt type '{_plain(stunt_type)}'. Choose a type that has a rule, "
                 "or ask an admin to add one."]
 
     violations = []
@@ -33,7 +37,7 @@ def find_violations(scene: dict, rule: dict | None) -> list[str]:
         if stunt_type != "none":
             violations.append("No wind forecast recorded. Enter 0 for an interior.")
     elif wind > limit:
-        violations.append(f"Forecast wind {wind:g} km/h exceeds the {limit:g} km/h limit for {stunt_type}.")
+        violations.append(f"Forecast wind {wind:g} km/h exceeds the {limit:g} km/h limit for {_plain(stunt_type)}.")
 
     signoffs, needed = scene.get("crew_signoffs") or 0, rule["min_crew_signoffs"]
     if signoffs < needed:
@@ -41,7 +45,7 @@ def find_violations(scene: dict, rule: dict | None) -> list[str]:
 
     missing = sorted(set(rule["required_equipment"] or []) - set(scene.get("equipment_confirmed") or []))
     if missing:
-        violations.append(f"Missing required equipment: {', '.join(missing)}.")
+        violations.append(f"Missing required equipment: {', '.join(map(_plain, missing))}.")
     return violations
 
 

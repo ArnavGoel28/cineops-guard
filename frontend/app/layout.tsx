@@ -1,29 +1,29 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { Archivo, IBM_Plex_Mono } from "next/font/google";
+import { Providers } from "@/components/Providers";
 import "./globals.css";
-import { Sidebar } from "@/components/Sidebar";
-import { QueryProvider } from "@/components/QueryProvider";
+
+const archivo = Archivo({ subsets: ["latin"], axes: ["wdth"], variable: "--font-archivo" });
+const plexMono = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-plex-mono" });
 
 export const metadata: Metadata = {
-  title: "CineOps Guard",
-  description: "Production co-pilot — compliance, storyboards, rehearsal, and dailies review for film shoots.",
+  title: { default: "CineOps Guard", template: "%s · CineOps Guard" },
+  description: "Check every stunt scene against your written safety rules before the crew is called.",
 };
+
+export const viewport: Viewport = { themeColor: "#131517" };
+
+// Runs before the first paint, so a saved light theme does not flash dark.
+const theme = `try{if(localStorage.theme==="light")document.documentElement.dataset.theme="light"}catch{}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className={`${archivo.variable} ${plexMono.variable}`} suppressHydrationWarning>
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <script dangerouslySetInnerHTML={{ __html: theme }} />
       </head>
-      <body className="bg-[#0a0a0f] text-[#f4f4f8] antialiased">
-        <QueryProvider>
-          <div className="flex h-screen overflow-hidden">
-            <Sidebar />
-            <main className="flex-1 overflow-y-auto">
-              {children}
-            </main>
-          </div>
-        </QueryProvider>
+      <body>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

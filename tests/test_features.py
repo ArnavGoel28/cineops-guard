@@ -262,3 +262,7 @@ def test_sample_data_is_repeatable_and_unapproved(admin, run):
     assert len(scenes) == 6 and {s["latest_compliance_status"] for s in scenes} == {None}
     result = admin.post("/run-all-checks", params={"production_id": sample[0]["id"]}).json()
     assert result["approved"] and result["blocked"] and not result["error"]
+
+
+def test_body_without_a_length_is_refused(admin):
+    assert admin.post("/dailies/upload?scene_id=x", content=iter([b"x"])).status_code == 411

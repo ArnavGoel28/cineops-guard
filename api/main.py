@@ -107,6 +107,8 @@ async def guard(request: Request, call_next):
             "x-requested-with" not in request.headers or not _origin_allowed(request.headers.get("origin"))
         ):
             response: Response = JSONResponse({"detail": "Cross-site request refused"}, 403)
+        elif "transfer-encoding" in request.headers:  # the form parser would spool it to disk unbounded
+            response = JSONResponse({"detail": "Send a Content-Length"}, 411)
         elif not length.isdigit() or int(length) > MAX_VIDEO_BYTES + 1_000_000:
             response = JSONResponse({"detail": "This file is too large"}, 413)
         else:

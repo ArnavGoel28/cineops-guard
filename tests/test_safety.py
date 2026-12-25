@@ -23,8 +23,8 @@ def test_every_requirement_met():
     ({"forecast_wind_kmh": None}, "No wind forecast"),
     ({"crew_signoffs": 1}, "1 of 2"),
     ({"crew_signoffs": None}, "0 of 2"),
-    ({"equipment_confirmed": ["crash_pad"]}, "safety_harness"),
-    ({"equipment_confirmed": None}, "crash_pad, safety_harness"),
+    ({"equipment_confirmed": ["crash_pad"]}, "safety harness"),
+    ({"equipment_confirmed": None}, "crash pad, safety harness"),
 ])
 def test_each_gap_blocks(change, expected):
     violations = find_violations({**SAFE_FALL, **change}, RULE)

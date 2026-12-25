@@ -169,7 +169,8 @@ async def chat(body: AskRequest, user: CurrentUser):
             yield event({"type": "error", "message": _message_for(error)})
 
     return StreamingResponse(stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+                             # no-transform: the web server would otherwise compress, and so hold back, the stream
+                             headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"})
 
 
 @router.post("/ask")
