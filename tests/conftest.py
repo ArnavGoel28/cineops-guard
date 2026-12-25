@@ -33,6 +33,7 @@ HEADERS = {"X-Requested-With": "test"}
 @pytest.fixture(scope="session")
 def server():
     with TestClient(app, headers=HEADERS) as client:
+        app.state.test_portal = client.portal
         yield client
 
 
@@ -43,7 +44,10 @@ def reset_limits():
 
 
 def new_client() -> TestClient:
-    return TestClient(app, headers=HEADERS)
+    """Another browser, on the app's own event loop: PostgreSQL connections cannot cross loops."""
+    client = TestClient(app, headers=HEADERS)
+    client.portal = app.state.test_portal
+    return client
 
 
 @pytest.fixture
@@ -55,7 +59,6 @@ def run(server):
 @pytest.fixture(scope="session")
 def admin(server):
     client = new_client()
-    client.portal = server.portal
     reply = client.post("/auth/login", json={"email": "root@test.example", "password": "root password 123"})
     assert reply.status_code == 200, reply.text
     client.user = reply.json()["user"]
@@ -68,7 +71,6 @@ def add_user(admin, role: str) -> TestClient:
     user = admin.post("/users", json={"email": email, "display_name": role.title(), "role": role}).json()
     link = admin.post(f"/users/{user['id']}/invite").json()["link"]
     client = new_client()
-    client.portal = admin.portal
     reply = client.post("/auth/set-password", json={"token": link.split("#")[1], "password": PASSWORD})
     assert reply.status_code == 200, reply.text
     client.user = reply.json()["user"]

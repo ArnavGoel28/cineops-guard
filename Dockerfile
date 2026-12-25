@@ -7,10 +7,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Ensure runtime directories always exist even if excluded from build context
-RUN mkdir -p media
+RUN useradd --system app && mkdir -p media && chown app media
+USER app
 
-ENV PORT=8080
+ENV PORT=8080 PYTHONUNBUFFERED=1
 EXPOSE 8080
 
-CMD uvicorn api.main:app --host 0.0.0.0 --port ${PORT}
+# exec: uvicorn receives the stop signal itself and finishes open requests.
+CMD ["sh", "-c", "exec uvicorn api.main:app --host 0.0.0.0 --port ${PORT} --timeout-graceful-shutdown 8"]

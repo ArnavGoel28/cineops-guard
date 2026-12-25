@@ -11,9 +11,11 @@ media/
 *.mp3
 *.mp4
 *.wav
-node_modules
-frontend/.next
-frontend/node_modules
 *.log
 .pytest_cache
 .mypy_cache
+docs
+frontend
+scratch
+tests
+fidelity_report.json

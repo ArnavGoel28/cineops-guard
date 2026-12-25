@@ -1,43 +1,38 @@
-#!/bin/bash
-# ==============================================================================
-# CineOps Guard — GCP Cloud Run Deployment Script
-# ==============================================================================
-# Deploys the CineOps Guard API Gateway & MCP Server to Google Cloud Run.
-#
-# Usage:
-#   chmod +x deploy_cloud_run.sh
-#   ./deploy_cloud_run.sh [PROJECT_ID] [REGION]
-# ==============================================================================
+#!/usr/bin/env bash
+# Builds both images and deploys them to Cloud Run. docs/DEPLOYMENT.md explains the one-time setup.
+# It stops before changing anything when a required setting or secret is missing.
+set -euo pipefail
 
-set -e
+: "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID}"
+: "${APP_URL:?Set APP_URL to the public address of the website, such as https://cineops.example}"
+: "${API_URL:?Set API_URL to the address of the API service}"
+: "${CLOUD_SQL_INSTANCE:?Set CLOUD_SQL_INSTANCE to project:region:instance}"
+: "${GCS_BUCKET:?Set GCS_BUCKET, because files on a Cloud Run disk are lost on every restart}"
+REGION="${GCP_REGION:-us-central1}"
+TAG="${TAG:-$(git rev-parse HEAD)}"
+API_IMAGE="gcr.io/${GCP_PROJECT_ID}/cineops-guard-api:${TAG}"
+WEB_IMAGE="gcr.io/${GCP_PROJECT_ID}/cineops-guard-ui:${TAG}"
 
-PROJECT_ID=${1:-${GCP_PROJECT_ID:-"cineops-guard-demo"}}
-REGION=${2:-"us-central1"}
-SERVICE_NAME="cineops-guard-api"
-IMAGE_NAME="gcr.io/${PROJECT_ID}/${SERVICE_NAME}:latest"
+for secret in DATABASE_URL SESSION_SECRET; do
+  gcloud secrets describe "$secret" --project "$GCP_PROJECT_ID" >/dev/null || {
+    echo "Cannot read the secret ${secret} in Secret Manager. Nothing was deployed." >&2
+    exit 1
+  }
+done
 
-echo "🚀 Deploying CineOps Guard to GCP Cloud Run"
-echo "   Project ID: ${PROJECT_ID}"
-echo "   Region:     ${REGION}"
-echo "   Image:      ${IMAGE_NAME}"
+docker build -t "$API_IMAGE" .
+docker build -t "$WEB_IMAGE" --build-arg API_URL="$API_URL" frontend
+docker push "$API_IMAGE"
+docker push "$WEB_IMAGE"
 
-# 1. Enable Required GCP APIs
-echo "\n📌 Enabling GCP Cloud Run & Container Registry APIs..."
-gcloud services enable run.googleapis.com containerregistry.googleapis.com secretmanager.googleapis.com --project="${PROJECT_ID}"
+# One instance: sign-in limits and running jobs live in memory. CPU stays on because jobs outlast their request.
+# "update" keeps settings made elsewhere, such as the Gemini and Grafana keys.
+gcloud run deploy cineops-guard-api --image "$API_IMAGE" --region "$REGION" --project "$GCP_PROJECT_ID" \
+  --allow-unauthenticated --memory 2Gi --cpu 2 --timeout 900 --cpu-boost \
+  --min-instances 1 --max-instances 1 --no-cpu-throttling \
+  --add-cloudsql-instances "$CLOUD_SQL_INSTANCE" \
+  --update-env-vars "APP_URL=${APP_URL},GCS_BUCKET=${GCS_BUCKET},GCP_PROJECT_ID=${GCP_PROJECT_ID}" \
+  --update-secrets "DATABASE_URL=DATABASE_URL:latest,SESSION_SECRET=SESSION_SECRET:latest"
 
-# 2. Build Container Image using Cloud Build
-echo "\n📦 Building Docker Image with Cloud Build..."
-gcloud builds submit --tag "${IMAGE_NAME}" --project="${PROJECT_ID}"
-
-# 3. Deploy to Cloud Run
-echo "\n☁️ Deploying Service to Cloud Run..."
-gcloud run deploy "${SERVICE_NAME}" \
-  --image "${IMAGE_NAME}" \
-  --platform managed \
-  --region "${REGION}" \
-  --allow-unauthenticated \
-  --set-env-vars GEMINI_MODEL="gemini-3.6-flash",GEMINI_API_KEY="${GEMINI_API_KEY}",GRAFANA_URL="${GRAFANA_URL}",GRAFANA_API_KEY="${GRAFANA_API_KEY}" \
-  --project="${PROJECT_ID}"
-
-echo "\n🎉 Cloud Run deployment complete! Service URL:"
-gcloud run services describe "${SERVICE_NAME}" --platform managed --region "${REGION}" --format 'value(status.url)' --project="${PROJECT_ID}"
+gcloud run deploy cineops-guard-ui --image "$WEB_IMAGE" --region "$REGION" --project "$GCP_PROJECT_ID" \
+  --allow-unauthenticated --memory 1Gi --cpu 1 --timeout 900
