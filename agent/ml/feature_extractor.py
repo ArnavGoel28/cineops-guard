@@ -1,5 +1,4 @@
 import math
-import numpy as np
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 
@@ -29,27 +28,6 @@ class MoviePredictionInput(BaseModel):
     lead_cast_tier: str = Field("established", description="Lead cast tier: superstar, established, rising, unknown")
     production_company_tier: str = Field("major_studio", description="Studio tier: major_studio, mid_major, indie")
     script_overview: str = Field("", description="Short synopsis or logline")
-
-FEATURE_NAMES = [
-    "log_budget",
-    "budget_category",
-    "release_month_sin",
-    "release_month_cos",
-    "is_summer_window",
-    "is_holiday_window",
-    "is_dump_month",
-    "runtime_norm",
-    "is_franchise",
-    "has_homepage",
-    "stunt_count_norm",
-    "has_high_impact_stunt",
-    "director_score",
-    "cast_score",
-    "studio_score",
-    "script_length_norm",
-    "action_density_score"
-] + [f"genre_{g.lower().replace(' ', '_')}" for g in STANDARD_GENRES]
-
 
 def extract_feature_dict(data: MoviePredictionInput) -> Dict[str, float]:
     """Extract named feature dictionary from movie prediction input."""
@@ -131,8 +109,3 @@ def extract_feature_dict(data: MoviePredictionInput) -> Dict[str, float]:
 
     return feat_dict
 
-
-def extract_feature_vector(data: MoviePredictionInput) -> np.ndarray:
-    """Extract numeric numpy vector matching FEATURE_NAMES ordering."""
-    feat_map = extract_feature_dict(data)
-    return np.array([feat_map[name] for name in FEATURE_NAMES], dtype=np.float32)
