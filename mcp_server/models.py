@@ -1,14 +1,47 @@
-"""Pydantic models for MCP server request/response validation."""
+"""Request and response models shared by the API gateway and the data service."""
 
 from __future__ import annotations
 
-from datetime import datetime, date
-from typing import List, Optional, Any
-from pydantic import BaseModel
+from datetime import date, datetime
+from typing import Annotated, Any, List, Literal, Optional
+
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+
+from .database import as_utc
+
+Role = Literal["safety_lead", "ad", "director", "actor", "sound", "admin"]
+CheckStatus = Literal["approved", "blocked"]
+SceneStatus = Literal["approved", "blocked", "unchecked"]
+AssetType = Literal["storyboard_panel", "mood_music", "dialogue_read"]
+
+# SQLite returns naive datetimes; without an offset a browser would read them as local time.
+Utc = Annotated[datetime, AfterValidator(as_utc)]
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Text = Annotated[str, StringConstraints(max_length=20_000)]
+Email = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=254,
+                                         pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)]
+# Rows written before these columns had defaults hold NULL.
+StrList = Annotated[List[str], BeforeValidator(lambda v: v or [])]
+AnyList = Annotated[List[Any], BeforeValidator(lambda v: v or [])]
+AnyDict = Annotated[dict, BeforeValidator(lambda v: v or {})]
+Str = Annotated[str, BeforeValidator(lambda v: v or "")]
+Flag = Annotated[bool, BeforeValidator(bool)]
+Count = Annotated[int, BeforeValidator(lambda v: v or 0)]
+Wind = Annotated[float, Field(ge=0, le=500, allow_inf_nan=False)]
 
 
-# ─── Safety Rules ───────────────────────────────────────────────────
-class SafetyRuleOut(BaseModel):
+class Out(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class In(BaseModel):
+    """A misspelled safety field must be an error, not silently ignored."""
+    model_config = ConfigDict(extra="forbid")
+
+
+# ─── Safety rules ────────────────────────────────────────────────────
+class SafetyRuleOut(Out):
     stunt_type: str
     requires_stunt_coordinator: bool
     requires_medic_onset: bool
@@ -16,188 +49,216 @@ class SafetyRuleOut(BaseModel):
     min_crew_signoffs: int
     required_equipment: List[str]
 
-    model_config = {"from_attributes": True}
+
+class SafetyRuleCreate(In):
+    stunt_type: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[a-z][a-z0-9_]{1,49}$")]
+    requires_stunt_coordinator: bool = True
+    requires_medic_onset: bool = True
+    max_wind_speed_kmh: Wind = 30.0
+    min_crew_signoffs: int = Field(2, ge=0, le=50)
+    required_equipment: List[Name] = []
 
 
-# ─── Scenes ─────────────────────────────────────────────────────────
-class DialogueTurn(BaseModel):
-    id: Optional[str] = None
-    speaker: str
-    text: str
-    pause_hint: Optional[str] = None
-    gender: Optional[str] = None  # "male", "female", or "neutral"
+class SafetyRuleUpdate(In):
+    requires_stunt_coordinator: Optional[bool] = None
+    requires_medic_onset: Optional[bool] = None
+    max_wind_speed_kmh: Optional[Wind] = None
+    min_crew_signoffs: Optional[int] = Field(None, ge=0, le=50)
+    required_equipment: Optional[List[Name]] = None
 
 
-class SceneOut(BaseModel):
+# ─── Scenes ──────────────────────────────────────────────────────────
+class SceneOut(Out):
     id: str
     production_id: str
     script_id: Optional[str]
     scene_number: str
-    header: Optional[str] = ""
-    description: str
-    stunt_type: str
-    location: str
+    header: Str = ""
+    description: Str
+    stunt_type: Str
+    location: Str
     shoot_date: Optional[date]
     forecast_wind_kmh: Optional[float]
-    stunt_coordinator_assigned: bool
-    medic_onset: bool
-    crew_signoffs: int
-    equipment_confirmed: List[str]
-    characters: List[str] = []
-    dialogue_script: List[Any] = []
-    created_at: datetime
-    latest_compliance_status: Optional[str] = None  # joined field
+    stunt_coordinator_assigned: Flag
+    medic_onset: Flag
+    crew_signoffs: Count
+    equipment_confirmed: StrList
+    characters: StrList = []
+    dialogue_script: AnyList = []
+    risk_rating: Optional[str] = None
+    created_at: Utc
+    # From the latest check, and only while the facts it was based on still hold.
+    latest_compliance_status: Optional[CheckStatus] = None
+    latest_check_id: Optional[str] = None
+    latest_violations: List[str] = []
+    last_checked_at: Optional[Utc] = None
+    check_outdated: bool = False
 
-    model_config = {"from_attributes": True}
+
+class SceneFields(In):
+    header: Optional[Annotated[str, StringConstraints(max_length=300)]] = None
+    description: Optional[Text] = None
+    stunt_type: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]] = None
+    location: Optional[Annotated[str, StringConstraints(max_length=300)]] = None
+    shoot_date: Optional[date] = None
+    forecast_wind_kmh: Optional[Wind] = None
+    stunt_coordinator_assigned: Optional[bool] = None
+    medic_onset: Optional[bool] = None
+    crew_signoffs: Optional[int] = Field(None, ge=0, le=500)
+    equipment_confirmed: Optional[List[Name]] = None
+    characters: Optional[List[Name]] = None
+    dialogue_script: Optional[List[dict]] = None
+    risk_rating: Optional[Annotated[str, StringConstraints(max_length=50)]] = None
 
 
-class SceneCreate(BaseModel):
+class SceneCreate(SceneFields):
     production_id: str
     script_id: Optional[str] = None
-    scene_number: str
-    header: Optional[str] = ""
-    description: str = ""
-    stunt_type: str = "practical_effect"
-    location: str = ""
-    shoot_date: Optional[date] = None
-    forecast_wind_kmh: Optional[float] = None
-    stunt_coordinator_assigned: bool = False
-    medic_onset: bool = False
-    crew_signoffs: int = 0
-    equipment_confirmed: List[str] = []
-    characters: List[str] = []
-    dialogue_script: List[Any] = []
+    scene_number: Name
 
 
-# ─── Actor Profiles ──────────────────────────────────────────────────
-class ActorProfileOut(BaseModel):
+class SceneUpdate(SceneFields):
+    scene_number: Optional[Name] = None
+
+
+class BatchScene(SceneFields):
+    # Script intake adds planning notes the scene table has no column for; they are not safety facts.
+    model_config = ConfigDict(extra="ignore")
+    scene_number: Optional[Name] = None
+
+
+class SceneBatch(In):
+    production_id: str
+    script_id: Optional[str] = None
+    scenes: List[BatchScene] = Field(min_length=1, max_length=500)
+
+
+# ─── Actor profiles ──────────────────────────────────────────────────
+class ActorProfileOut(Out):
     id: str
     production_id: str
     character_name: str
-    actor_name: str = "Unassigned"
-    bio_notes: Optional[str] = ""
-    assigned_scene_ids: List[str] = []
-    dialogues_by_scene: dict = {}
-    rehearsal_stats: dict = {}
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
+    actor_name: Str = "Unassigned"
+    bio_notes: Str = ""
+    assigned_scene_ids: StrList = []
+    dialogues_by_scene: AnyDict = {}
+    rehearsal_stats: AnyDict = {}
+    created_at: Utc
 
 
-class ActorProfileCreate(BaseModel):
+class ActorProfileCreate(In):
     production_id: str
-    character_name: str
-    actor_name: str = "Unassigned"
-    bio_notes: Optional[str] = ""
+    character_name: Name
+    actor_name: Optional[Name] = None
+    bio_notes: Optional[Text] = None
     assigned_scene_ids: List[str] = []
     dialogues_by_scene: dict = {}
-    rehearsal_stats: dict = {}
 
 
-# ─── Compliance Checks ──────────────────────────────────────────────
-class ComplianceCheckOut(BaseModel):
+# ─── Compliance ──────────────────────────────────────────────────────
+class ComplianceCheckOut(Out):
     id: str
     scene_id: str
-    status: str
-    violations: List[str]
+    status: CheckStatus
+    violations: StrList
     checked_by_agent: str
-    grafana_pushed: bool
+    requested_by_user_id: Optional[str] = None
+    grafana_pushed: Flag
     overridden_by_user_id: Optional[str]
     override_reason: Optional[str]
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
+    created_at: Utc
 
 
-class ComplianceCheckCreate(BaseModel):
+class ComplianceHistoryItem(ComplianceCheckOut):
+    scene_number: str
+    production_id: str
+    overridden_by_name: Optional[str] = None
+    requested_by_name: Optional[str] = None
+
+
+class ComplianceCheckCreate(In):
     scene_id: str
-    status: str  # "approved" | "blocked"
+    status: CheckStatus
     violations: List[str] = []
     checked_by_agent: str
-    grafana_pushed: bool = False
-    overridden_by_user_id: Optional[str] = None
-    override_reason: Optional[str] = None
+    requested_by_user_id: Optional[str] = None
 
 
-class OverrideRequest(BaseModel):
+class OverrideRequest(In):
     user_id: str
-    reason: str  # required — no silent overrides
+    reason: Reason
 
 
-# ─── Scripts ────────────────────────────────────────────────────────
-class ScriptOut(BaseModel):
+# ─── Scripts ─────────────────────────────────────────────────────────
+class ScriptOut(Out):
     id: str
     production_id: str
     source_pdf_uri: Optional[str]
-    parsed_at: Optional[datetime]
+    parsed_at: Optional[Utc]
     status: str
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
+    created_at: Utc
 
 
-class ScriptCreate(BaseModel):
+class ScriptCreate(In):
     production_id: str
     source_pdf_uri: Optional[str] = None
 
 
-class ScriptStatusUpdate(BaseModel):
-    status: str  # "uploading" | "parsing" | "parsed" | "failed"
+class ScriptUpdate(In):
+    status: Optional[Literal["uploaded", "parsing", "parsed", "failed"]] = None
+    source_pdf_uri: Optional[str] = None
     parsed_at: Optional[datetime] = None
 
 
-# ─── Media Assets ───────────────────────────────────────────────────
-class MediaAssetOut(BaseModel):
+# ─── Media ───────────────────────────────────────────────────────────
+class MediaAssetOut(Out):
     id: str
     scene_id: str
-    type: str
+    type: AssetType
     storage_uri: str
     generated_by_agent: str
     prompt_used: Optional[str]
-    approved: bool
+    approved: Flag
     approved_by_user_id: Optional[str]
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
+    created_at: Utc
 
 
-class MediaAssetCreate(BaseModel):
+class MediaAssetCreate(In):
     scene_id: str
-    type: str  # "storyboard_panel" | "mood_music" | "dialogue_read"
+    type: AssetType
     storage_uri: str
     generated_by_agent: str
     prompt_used: Optional[str] = None
 
 
-class ApproveAssetRequest(BaseModel):
+class ApproveAssetRequest(In):
     user_id: str
 
 
-# ─── Rehearsal Sessions ─────────────────────────────────────────────
-class RehearsalSessionOut(BaseModel):
+# ─── Rehearsal ───────────────────────────────────────────────────────
+class RehearsalSessionOut(Out):
     id: str
     scene_id: str
     actor_id: str
     transcript_uri: Optional[str]
+    transcript: Optional[str] = None
     summary: Optional[str]
-    started_at: datetime
-    ended_at: Optional[datetime]
-
-    model_config = {"from_attributes": True}
+    started_at: Utc
+    ended_at: Optional[Utc]
 
 
-class RehearsalSessionCreate(BaseModel):
+class RehearsalSessionCreate(In):
     scene_id: str
     actor_id: str
 
 
-class RehearsalSessionEnd(BaseModel):
-    transcript_uri: Optional[str] = None
+class RehearsalSessionEnd(In):
+    transcript: Optional[str] = None
     summary: Optional[str] = None
 
 
-# ─── Dailies ────────────────────────────────────────────────────────
-class DailiesOut(BaseModel):
+# ─── Dailies ─────────────────────────────────────────────────────────
+class DailiesOut(Out):
     id: str
     scene_id: str
     video_uri: str
@@ -208,17 +269,15 @@ class DailiesOut(BaseModel):
     safety_hazard_flags: Optional[Any] = None
     vfx_concept_uris: Optional[List[str]] = None
     score_audio_uri: Optional[str] = None
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
+    created_at: Utc
 
 
-class DailiesCreate(BaseModel):
+class DailiesCreate(In):
     scene_id: str
     video_uri: str
 
 
-class DailiesUpdate(BaseModel):
+class DailiesUpdate(In):
     transcript: Optional[Any] = None
     captions_uri: Optional[str] = None
     sentiment_flags: Optional[Any] = None
@@ -228,83 +287,59 @@ class DailiesUpdate(BaseModel):
     score_audio_uri: Optional[str] = None
 
 
-# ─── Productions ────────────────────────────────────────────────────
-class ProductionOut(BaseModel):
+# ─── Productions ─────────────────────────────────────────────────────
+class ProductionOut(Out):
     id: str
     name: str
     owner_id: Optional[str]
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
+    created_at: Utc
 
 
-class ProductionCreate(BaseModel):
-    name: str
+class ProductionCreate(In):
+    name: Name
     owner_id: Optional[str] = None
 
 
-class SafetyRuleCreate(BaseModel):
-    stunt_type: str
-    requires_stunt_coordinator: bool = True
-    requires_medic_onset: bool = False
-    max_wind_speed_kmh: float = 30.0
-    min_crew_signoffs: int = 1
-    required_equipment: List[str] = []
-
-
-class SceneUpdate(BaseModel):
-    scene_number: Optional[str] = None
-    header: Optional[str] = None
-    description: Optional[str] = None
-    stunt_type: Optional[str] = None
-    location: Optional[str] = None
-    shoot_date: Optional[date] = None
-    forecast_wind_kmh: Optional[float] = None
-    stunt_coordinator_assigned: Optional[bool] = None
-    medic_onset: Optional[bool] = None
-    crew_signoffs: Optional[int] = None
-    equipment_confirmed: Optional[List[str]] = None
-
-
-class ProductionUpdate(BaseModel):
-    name: Optional[str] = None
+class ProductionUpdate(In):
+    name: Optional[Name] = None
     owner_id: Optional[str] = None
 
 
-class UserOut(BaseModel):
+# ─── Users ───────────────────────────────────────────────────────────
+class UserOut(Out):
     id: str
     email: str
     display_name: str
-    role: str
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
-class UserCreate(BaseModel):
-    email: str
-    display_name: str
-    role: str = "ad"
+    role: Role
+    email_verified_at: Optional[Utc] = None
+    disabled_at: Optional[Utc] = None
+    created_at: Utc
 
 
-class UserUpdate(BaseModel):
-    email: Optional[str] = None
-    display_name: Optional[str] = None
-    role: Optional[str] = None
+class UserCreate(In):
+    email: Email
+    display_name: Name
+    role: Role = "actor"
 
 
-# ─── Box Office & ROI ML Prediction Models ──────────────────────────
+class UserUpdate(In):
+    email: Optional[Email] = None
+    display_name: Optional[Name] = None
+    role: Optional[Role] = None
+    disabled: Optional[bool] = None
+
+
+# ─── Box-office estimate ─────────────────────────────────────────────
 class BoxOfficePredictionRequest(BaseModel):
-    budget: float = 50000000.0
-    release_month: int = 6
+    budget: float = Field(50_000_000.0, ge=10_000, le=2_000_000_000, allow_inf_nan=False)
+    release_month: int = Field(6, ge=1, le=12)
     genres: List[str] = ["Action", "Adventure"]
-    runtime: int = 110
+    runtime: int = Field(110, ge=30, le=300)
     is_franchise: bool = False
     has_homepage: bool = True
-    stunt_count: int = 2
+    stunt_count: int = Field(2, ge=0, le=1000)
     has_high_impact_stunt: bool = True
-    director_tier: str = "mid_tier"  # top_tier, mid_tier, indie, debut
-    lead_cast_tier: str = "established"  # superstar, established, rising, unknown
-    production_company_tier: str = "major_studio"  # major_studio, mid_major, indie
-    script_overview: str = ""
-
+    director_tier: Literal["top_tier", "mid_tier", "indie", "debut"] = "mid_tier"
+    lead_cast_tier: Literal["superstar", "established", "rising", "unknown"] = "established"
+    production_company_tier: Literal["major_studio", "mid_major", "indie"] = "major_studio"
+    script_overview: Text = ""

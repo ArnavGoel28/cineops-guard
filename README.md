@@ -1,131 +1,70 @@
 # CineOps Guard
 
-A production-safety gate for film shoots. Built for **Agentic Cinema: The
-Blockbuster Hackathon** — Grafana Labs partner track.
+CineOps Guard checks every scene on a shooting schedule against written safety rules, and says exactly what is missing
+before a stunt can go ahead. It also breaks scripts into scenes, reviews dailies, runs lines with actors, makes
+storyboards and reference audio, and answers questions about the production.
 
-## The problem
+Built for Agentic Cinema: The Blockbuster Hackathon (Grafana Labs partner track).
 
-Every shoot day, someone has to sign off that every stunt or hazard scene
-on the schedule actually meets safety requirements — stunt coordinator
-assigned, medic on set, wind within tolerance, equipment confirmed. In
-practice this check is manual, inconsistent, and easy to rush under
-schedule pressure.
+## How a scene is cleared
 
-## What this does
+A check compares the scene's recorded facts with the rule for its stunt type: coordinator, medic, wind, crew sign-offs
+and equipment. It is plain code with no AI in it. A blank fact counts as a problem. An approval lapses when the scene or
+its rule changes. A safety lead or admin can override a block with a written reason, which stays on the record.
 
-An ADK agent (Gemini 2.5 Flash) that is **structurally unable** to approve
-or block a scene without first calling `check_safety_compliance` — a tool
-that checks the scene against a safety-rules dataset (stunt type → required
-signoffs, equipment, wind limits). Every check, approved or blocked, is
-pushed live to Grafana as an annotation, so a shoot's compliance status is
-visible on a dashboard in real time instead of buried in someone's
-notebook.
+AI never clears a scene. The assistant can look things up and suggest an action, and a person confirms it.
 
-## Architecture
+## Run it
 
-```
-schedule.json + safety_rules.json
-            │
-            ▼
-  check_safety_compliance()  ──────►  Grafana Annotations API
-            ▲                          (live compliance events)
-            │  forced tool call
-            │  (before_model_callback, see agent/agent.py)
-            │
-      ADK Agent (Gemini 2.5 Flash)
-            ▲
-            │
-   FastAPI (/ask, /check/{scene_id})
-            ▲
-            │
-        Cloud Run (public URL)
-```
-
-Two layers of enforcement, on purpose:
-- **Code-level gate** — `/check/{scene_id}` calls the compliance function
-  directly, deterministically, no LLM involved. This is what you'd wire
-  into a real production pipeline.
-- **Model-level gate** — `/ask` routes through the actual ADK agent, which
-  is forced (not just prompted) to call the same tool before it can answer.
-  See the design note at the top of `agent/agent.py` for why this uses a
-  per-turn `before_model_callback` instead of a static
-  `FunctionCallingConfig(mode="ANY")` — the static version has a known
-  infinite-loop bug ([adk-python#4179](https://github.com/google/adk-python/issues/4179)).
-
-## Setup
+You need Python 3.11 or later and Node 24.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate       # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env
-# fill in GOOGLE_API_KEY (from https://aistudio.google.com/apikey)
-# and GRAFANA_URL / GRAFANA_API_KEY (Grafana Cloud service account token)
+python -m venv venv
+venv\Scripts\activate                  # macOS or Linux: source venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env                   # then set ADMIN_EMAIL and ADMIN_PASSWORD
+uvicorn api.main:app --port 8080
 ```
 
-## Run locally
-
-Interactive ADK dev UI (good for debugging the agent's tool-calling):
+In a second terminal:
 
 ```bash
-adk web
+cd frontend
+npm ci
+npm run dev
 ```
 
-Full API (this is what actually gets deployed):
+Open http://localhost:3000. For a sample production with one account per role, set `SEED_DEMO=true` and `DEMO_PASSWORD`
+in `.env`.
+
+With Docker, `docker compose up --build` runs everything on PostgreSQL, as in production.
+
+## Test it
 
 ```bash
-uvicorn api.main:app --reload --port 8080
+python -m pytest                       # API, permissions, safety rules, migrations
+cd frontend && npm run e2e             # browser journeys and accessibility, on a throwaway database
 ```
 
-Try it:
+The browser tests use your installed Chrome. Set `TEST_DATABASE_URL` to run the API tests on PostgreSQL.
 
-```bash
-curl -X POST http://localhost:8080/check/SC-021
-curl -X POST http://localhost:8080/ask \
-  -H "Content-Type: application/json" \
-  -d '{"message": "Can we shoot SC-014 tomorrow?"}'
-```
+## Where things are
 
-Before recording your demo, seed Grafana with a full batch of realistic
-events in one shot:
+| Folder | What it holds |
+| --- | --- |
+| `api/` | Public API: sign-in, permissions, uploads, background jobs, assistant endpoints |
+| `mcp_server/` | Data service, called inside the API's process, and the permission matrix |
+| `agent/` | Safety check, Gemini calls, assistant tools, Grafana client |
+| `db/` | Migrations and sample data |
+| `frontend/` | Next.js website |
 
-```bash
-python run_all_checks.py
-```
+- [Architecture decisions](docs/ARCHITECTURE_DECISIONS.md)
+- [Deployment and operations](docs/DEPLOYMENT.md)
+- [What changed in the overhaul, and what is unresolved](docs/OVERHAUL.md)
+- [State of the project before the overhaul](docs/audit/)
 
-## Grafana dashboard
-
-1. In Grafana Cloud: **Administration → Service accounts** → create a
-   token with `annotations:write` (and `annotations:read` if you want a
-   panel querying them back).
-2. Create a dashboard with any time-series or state-timeline panel (even
-   an empty one) and enable **annotations** pointed at your Grafana
-   instance's built-in annotations source. Every `check_safety_compliance`
-   call shows up as a marker: green `approved`, red `blocked` with the
-   violation reason in the tooltip.
-
-## Deploy
-
-```bash
-gcloud auth login
-gcloud config set project YOUR_PROJECT_ID
-
-gcloud run deploy cineops-guard \
-  --source . \
-  --region us-central1 \
-  --allow-unauthenticated \
-  --set-env-vars GOOGLE_API_KEY=...,GRAFANA_URL=...,GRAFANA_API_KEY=...
-```
-
-Cloud Run gives you the public URL required for submission.
-
-## What's deliberately out of scope
-
-Multi-agent orchestration, voice/Live API, script PDF parsing, and
-generative media (Imagen/Lyria/TTS) were all cut to keep this a coherent,
-finishable single-agent system in the time available — see project notes
-for the reasoning.
+The other files in `docs/` are the original plans and may not match the code.
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+MIT. See [LICENSE](LICENSE).

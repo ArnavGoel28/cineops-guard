@@ -1,29 +1,29 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { Archivo, Courier_Prime } from "next/font/google";
+import { Providers } from "@/components/Providers";
 import "./globals.css";
-import { Sidebar } from "@/components/Sidebar";
-import { QueryProvider } from "@/components/QueryProvider";
+
+const archivo = Archivo({ subsets: ["latin"], axes: ["wdth"], variable: "--font-archivo" });
+const courierPrime = Courier_Prime({ subsets: ["latin"], weight: ["400", "700"], variable: "--font-courier-prime" });
 
 export const metadata: Metadata = {
-  title: "CineOps Guard",
-  description: "Production co-pilot — compliance, storyboards, rehearsal, and dailies review for film shoots.",
+  title: { default: "CineOps Guard", template: "%s · CineOps Guard" },
+  description: "Check every stunt scene against your written safety rules before the crew is called.",
 };
+
+export const viewport: Viewport = { themeColor: "#fbfcfd" };
+
+// Runs before the first paint, so a saved dark theme does not flash light.
+const theme = `try{if(localStorage.theme==="dark")document.documentElement.dataset.theme="dark"}catch{}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className={`${archivo.variable} ${courierPrime.variable}`} suppressHydrationWarning>
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <script dangerouslySetInnerHTML={{ __html: theme }} />
       </head>
-      <body className="bg-[#0a0a0f] text-[#f4f4f8] antialiased">
-        <QueryProvider>
-          <div className="flex h-screen overflow-hidden">
-            <Sidebar />
-            <main className="flex-1 overflow-y-auto">
-              {children}
-            </main>
-          </div>
-        </QueryProvider>
+      <body>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

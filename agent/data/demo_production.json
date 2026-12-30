@@ -1,0 +1,208 @@
+[
+  {
+    "scene_number": "SCENE 1",
+    "header": "EXT. JAIPUR HIGHWAY NH-48 — NIGHT",
+    "description": "A three-vehicle high-speed motorcycle chase cuts through the midnight highway. ARJUN leaps his CBR at 140 km/h between two speeding black SUVs, weaving with inches to spare.",
+    "stunt_type": "vehicle_chase",
+    "location": "JAIPUR HIGHWAY NH-48",
+    "stunt_coordinator_assigned": true,
+    "medic_onset": true,
+    "crew_signoffs": 2,
+    "forecast_wind_kmh": 14.5,
+    "equipment_confirmed": [
+      "closed_road_permit",
+      "spotter"
+    ],
+    "characters": [
+      "ARJUN",
+      "PRIYA",
+      "VIKRAM"
+    ],
+    "dialogue_script": [
+      {
+        "speaker": "ARJUN",
+        "text": "Priya — they hit the junction! Cut them off NOW!"
+      },
+      {
+        "speaker": "PRIYA",
+        "text": "On it — ETA forty seconds. Don't do anything stupid, Arjun!"
+      },
+      {
+        "speaker": "ARJUN",
+        "text": "Stupid is my speciality."
+      },
+      {
+        "speaker": "VIKRAM",
+        "text": "He won't survive the bridge."
+      }
+    ]
+  },
+  {
+    "scene_number": "SCENE 2",
+    "header": "INT. UNDERGROUND VAULT — DAY",
+    "description": "A massive steel vault door stands sealed. PRIYA examines a holographic lock panel. ARJUN plants a shaped charge near the hinges. Controlled pyrotechnic blast buckles door outward.",
+    "stunt_type": "fire_gag",
+    "location": "UNDERGROUND VAULT",
+    "stunt_coordinator_assigned": true,
+    "medic_onset": true,
+    "crew_signoffs": 3,
+    "forecast_wind_kmh": 0.0,
+    "equipment_confirmed": [
+      "fire_marshal_present",
+      "extinguisher_onset"
+    ],
+    "characters": [
+      "PRIYA",
+      "ARJUN",
+      "VIKRAM"
+    ],
+    "dialogue_script": [
+      {
+        "speaker": "PRIYA",
+        "text": "Explosive residue signature matches the Agni Protocol file. This is it."
+      },
+      {
+        "speaker": "ARJUN",
+        "text": "Thirty seconds. Everyone back."
+      },
+      {
+        "speaker": "PRIYA",
+        "text": "Confirmed — the hard drives are here. We're copying now."
+      },
+      {
+        "speaker": "VIKRAM",
+        "text": "I've been expecting you."
+      }
+    ]
+  },
+  {
+    "scene_number": "SCENE 3",
+    "header": "EXT. ROOFTOP — DAWN",
+    "description": "ARJUN stands at the building's edge, 40 floors up. VIKRAM approaches behind him. ARJUN LEAPS from the rooftop — freefall for two seconds, safety line catches, crashes through skylight.",
+    "stunt_type": "high_fall",
+    "location": "ROOFTOP",
+    "stunt_coordinator_assigned": true,
+    "medic_onset": false,
+    "crew_signoffs": 0,
+    "forecast_wind_kmh": 32.0,
+    "equipment_confirmed": [
+      "safety_harness"
+    ],
+    "characters": [
+      "VIKRAM",
+      "ARJUN",
+      "PRIYA"
+    ],
+    "dialogue_script": [
+      {
+        "speaker": "VIKRAM",
+        "text": "It's over, Arjun. You have nowhere to go."
+      },
+      {
+        "speaker": "ARJUN",
+        "text": "I have one place."
+      },
+      {
+        "speaker": "PRIYA",
+        "text": "Arjun?! Report!"
+      },
+      {
+        "speaker": "ARJUN",
+        "text": "Still here. Barely."
+      }
+    ]
+  },
+  {
+    "scene_number": "SCENE 4",
+    "header": "INT. HOSPITAL CORRIDOR — DAY",
+    "description": "ARJUN walks through a crowded corridor, arm in a sling. PRIYA falls into step beside him. Emotional character interaction without stunt hazards.",
+    "stunt_type": "none",
+    "location": "HOSPITAL CORRIDOR",
+    "stunt_coordinator_assigned": false,
+    "medic_onset": false,
+    "crew_signoffs": 1,
+    "forecast_wind_kmh": 0.0,
+    "equipment_confirmed": [],
+    "characters": [
+      "PRIYA",
+      "ARJUN"
+    ],
+    "dialogue_script": [
+      {
+        "speaker": "PRIYA",
+        "text": "You don't have to keep doing this alone, you know."
+      },
+      {
+        "speaker": "ARJUN",
+        "text": "After Agni... I don't know what else I know how to do."
+      },
+      {
+        "speaker": "PRIYA",
+        "text": "Then let me show you."
+      }
+    ]
+  },
+  {
+    "scene_number": "SCENE 5",
+    "header": "EXT. RIVER GORGE — EVENING",
+    "description": "ARJUN dives into the roaring river gorge to rescue a trapped witness. Submerged fighting current. Safety divers staged 10m downstream.",
+    "stunt_type": "underwater",
+    "location": "RIVER GORGE",
+    "stunt_coordinator_assigned": true,
+    "medic_onset": true,
+    "crew_signoffs": 2,
+    "forecast_wind_kmh": 10.0,
+    "equipment_confirmed": [
+      "safety_diver"
+    ],
+    "characters": [
+      "VIKRAM",
+      "ARJUN"
+    ],
+    "dialogue_script": [
+      {
+        "speaker": "VIKRAM",
+        "text": "The river always wins."
+      },
+      {
+        "speaker": "ARJUN",
+        "text": "Not. Today."
+      }
+    ]
+  },
+  {
+    "scene_number": "SCENE 6",
+    "header": "INT. BAR — NIGHT",
+    "description": "Tense standoff inside a roadside dhaba. Practical stunt combat choreography — chairs fly, breakaway glass bottles shatter, stunt table collapses.",
+    "stunt_type": "practical_effect",
+    "location": "BAR DHABA",
+    "stunt_coordinator_assigned": true,
+    "medic_onset": true,
+    "crew_signoffs": 2,
+    "forecast_wind_kmh": 0.0,
+    "equipment_confirmed": [],
+    "characters": [
+      "THUG LEADER",
+      "ARJUN",
+      "PRIYA"
+    ],
+    "dialogue_script": [
+      {
+        "speaker": "THUG LEADER",
+        "text": "This ends tonight, cop."
+      },
+      {
+        "speaker": "ARJUN",
+        "text": "Agreed."
+      },
+      {
+        "speaker": "PRIYA",
+        "text": "You couldn't just talk to them?"
+      },
+      {
+        "speaker": "ARJUN",
+        "text": "I did. This was the conversation."
+      }
+    ]
+  }
+]

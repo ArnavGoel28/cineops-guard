@@ -1,15 +1,8 @@
-import os
 import math
-import numpy as np
 from typing import Dict, Any, List, Tuple
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from agent.ml.feature_extractor import (
-    MoviePredictionInput,
-    FEATURE_NAMES,
-    extract_feature_dict,
-    extract_feature_vector
-)
+from agent.ml.feature_extractor import MoviePredictionInput, extract_feature_dict
 
 class BoxOfficePredictionResult(BaseModel):
     budget_usd: float
@@ -17,7 +10,6 @@ class BoxOfficePredictionResult(BaseModel):
     predicted_roi_multiple: float
     roi_category: str  # "Flop", "Break-even", "Hit", "Blockbuster"
     financial_risk_score: float  # 0 to 100 (100 = high risk)
-    confidence_score: float  # e.g. 85.0%
     revenue_range_min: float
     revenue_range_max: float
     feature_drivers: List[Dict[str, Any]]
@@ -25,11 +17,11 @@ class BoxOfficePredictionResult(BaseModel):
 
 class BoxOfficePredictor:
     """
-    ML Prediction Model trained on historical box office performance.
-    Evaluates budget scaling, star power, genre trends, release timing, and stunt profile.
+    A rule-of-thumb box-office estimate: a fixed formula with hand-picked weights.
+    It was not trained or tested on real box-office data, so treat it as a conversation starter.
     """
     def __init__(self):
-        # Base industry coefficients derived from LightGBM fit on historical movies dataset
+        # Hand-picked weights
         self.weights = {
             "log_budget": 0.88,
             "budget_category": 0.15,
@@ -51,7 +43,7 @@ class BoxOfficePredictor:
             "genre_animation": 0.35,
             "genre_comedy": 0.05,
             "genre_drama": -0.10,
-            "genre_horror": 0.40,  # High ROI multiplier
+            "genre_horror": 0.40,
             "genre_science_fiction": 0.28,
             "genre_thriller": 0.12,
         }
@@ -75,7 +67,7 @@ class BoxOfficePredictor:
                 friendly_name = fname.replace("genre_", "Genre: ").replace("_", " ").title()
                 drivers.append((friendly_name, contrib, "+" if contrib > 0 else "-"))
 
-        # Add log_budget driver for SHAP UI breakdown
+        # Show the budget among the drivers
         budget_usd = max(10000.0, input_data.budget)
         log_b_val = math.log1p(budget_usd)
         log_b_contrib = self.weights["log_budget"] * log_b_val * 0.15
@@ -107,7 +99,7 @@ class BoxOfficePredictor:
             roi_category = "Blockbuster"
             risk_score = round(max(5.0, 15.0 - (roi_multiplier - 4.5) * 1.5), 1)
 
-        # 4. Revenue Confidence Interval Bounds (p10 - p90)
+        # 4. A wide illustrative range, not a statistical interval
         margin = 0.28 if input_data.is_franchise else 0.42
         rev_min = round(predicted_revenue * (1.0 - margin), -4)
         rev_max = round(predicted_revenue * (1.0 + margin * 1.5), -4)
@@ -126,9 +118,8 @@ class BoxOfficePredictor:
 
         # Summary Explanation
         explanation = (
-            f"Project is predicted to generate ${predicted_revenue/1e6:.1f}M in Global Box Office "
-            f"({roi_multiplier:.2f}x ROI, classified as '{roi_category}'). "
-            f"Primary revenue drivers include {top_drivers[0]['feature']} and {top_drivers[1]['feature']}."
+            f"The formula gives ${predicted_revenue/1e6:.1f}M worldwide, {roi_multiplier:.2f} times the budget. "
+            f"The largest inputs were {top_drivers[0]['feature']} and {top_drivers[1]['feature']}."
         )
 
         return BoxOfficePredictionResult(
@@ -137,7 +128,6 @@ class BoxOfficePredictor:
             predicted_roi_multiple=roi_multiplier,
             roi_category=roi_category,
             financial_risk_score=risk_score,
-            confidence_score=87.5,
             revenue_range_min=rev_min,
             revenue_range_max=rev_max,
             feature_drivers=top_drivers,

@@ -1,712 +1,482 @@
 """
-CineOps Guard — MCP Server
+CineOps Guard data service: the only code that reads or writes production data.
 
-This is the single data-access layer that every agent talks to.
-No agent or frontend ever touches the database directly — all reads and
-writes go through these endpoints. This is what makes it an MCP server
-in spirit: a standard protocol/interface over production data.
-
-Run standalone:
-    uvicorn mcp_server.main:app --reload --port 8001
-
-Endpoints follow the resource contract from BACKEND_SCHEMA.md:
-    GET  /scenes/{scene_id}                   → get_scene
-    GET  /scenes                              → list_scenes
-    POST /scenes                              → write_scene (ScriptIntakeAgent)
-    GET  /compliance-history                  → get_compliance_history
-    POST /compliance-checks                   → write_compliance_check (append-only)
-    POST /compliance-checks/{id}/override     → human override
-    GET  /script-text/{script_id}             → get_script_text
-    GET  /media-assets                        → list_media_assets
-    POST /media-assets                        → write_media_asset
-    POST /media-assets/{id}/approve           → approve asset
-    GET  /scripts/{script_id}                 → get script metadata
-    POST /scripts                             → create script record
-    PATCH /scripts/{script_id}/status        → update parsing status
-    POST /rehearsal-sessions                  → create session
-    PATCH /rehearsal-sessions/{id}           → end session (save transcript)
-    GET  /rehearsal-sessions                  → list sessions
-    POST /dailies                             → create dailies record
-    PATCH /dailies/{id}                      → update with transcript/sentiment
-    GET  /dailies                             → list dailies
-    GET  /productions                         → list productions
-    POST /productions                         → create production
-    GET  /safety-rules                        → list all safety rules
-    PUT  /safety-rules/{stunt_type}          → update a rule (Admin only)
-    GET  /health                              → health check
+It runs inside the API process and is called through agent/mcp_client.py. It trusts its caller, so it
+must never be exposed on a network port: sign-in and permissions are enforced in api/.
 """
 
 from __future__ import annotations
 
-import os
-from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date
 from typing import List, Optional
 
-from fastapi import FastAPI, Depends, HTTPException, Query
-from sqlalchemy import select, desc, or_
+from fastapi import Depends, FastAPI, HTTPException, Query
+from sqlalchemy import String, case, cast, desc, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from .database import (
-    get_db, init_db,
-    Scene, SafetyRule, ComplianceCheck, MediaAsset,
-    Script, RehearsalSession, Dailies, Production, User, ActorProfile,
+    ActorProfile, AuthSession, AuthToken, ComplianceCheck, Dailies, MediaAsset, Production, RehearsalSession,
+    SafetyRule, Scene, Script, User, get_db, utcnow,
 )
 from .models import (
-    SceneOut, SceneCreate, SceneUpdate,
-    SafetyRuleOut, SafetyRuleCreate,
-    ComplianceCheckOut, ComplianceCheckCreate, OverrideRequest,
-    MediaAssetOut, MediaAssetCreate, ApproveAssetRequest,
-    ScriptOut, ScriptCreate, ScriptStatusUpdate,
-    RehearsalSessionOut, RehearsalSessionCreate, RehearsalSessionEnd,
-    DailiesOut, DailiesCreate, DailiesUpdate,
-    ProductionOut, ProductionCreate, ProductionUpdate,
-    UserOut, UserCreate, UserUpdate,
-    ActorProfileOut, ActorProfileCreate,
-    BoxOfficePredictionRequest,
-)
-from agent.ml.boxoffice_model import boxoffice_predictor
-from agent.ml.feature_extractor import MoviePredictionInput
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    await init_db()
-    yield
-
-
-app = FastAPI(
-    title="CineOps Guard — MCP Server",
-    description="The single data-access layer for all CineOps Guard agents.",
-    version="2.0.0",
-    lifespan=lifespan,
+    ActorProfileCreate, ActorProfileOut, ApproveAssetRequest, AssetType, ComplianceCheckCreate, ComplianceCheckOut,
+    ComplianceHistoryItem, DailiesCreate, DailiesOut, DailiesUpdate, MediaAssetCreate, MediaAssetOut,
+    OverrideRequest, ProductionCreate, ProductionOut, ProductionUpdate, RehearsalSessionCreate, RehearsalSessionEnd,
+    RehearsalSessionOut, SafetyRuleCreate, SafetyRuleOut, SafetyRuleUpdate, SceneCreate, SceneOut, SceneStatus,
+    SceneUpdate, ScriptCreate, ScriptOut, ScriptUpdate, UserCreate, UserOut, UserUpdate,
 )
 
+app = FastAPI(title="CineOps Guard data service", version="3.0.0")
 
-# ─────────────────────────────────────────────────────────────────────
-# HEALTH
-# ─────────────────────────────────────────────────────────────────────
-@app.get("/health")
-async def health():
-    return {"status": "ok", "service": "mcp-server"}
+# The scene facts the safety check reads. Changing one makes earlier checks outdated.
+SAFETY_FIELDS = {"stunt_type", "forecast_wind_kmh", "stunt_coordinator_assigned", "medic_onset", "crew_signoffs",
+                 "equipment_confirmed"}
 
 
-# ─────────────────────────────────────────────────────────────────────
-# PRODUCTIONS
-# ─────────────────────────────────────────────────────────────────────
+async def _get(db: AsyncSession, model, id: str, label: str):
+    row = await db.get(model, id)
+    if row is None or getattr(row, "archived_at", None):
+        raise HTTPException(404, f"{label} not found")
+    return row
+
+
+async def _save(db: AsyncSession, row, conflict: str = "This conflicts with existing data"):
+    db.add(row)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, conflict) from None
+    await db.refresh(row)
+    return row
+
+
+# ─── Productions ─────────────────────────────────────────────────────
 @app.get("/productions", response_model=List[ProductionOut])
 async def list_productions(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Production).order_by(desc(Production.created_at)))
-    return result.scalars().all()
+    query = select(Production).where(Production.archived_at.is_(None)).order_by(desc(Production.created_at))
+    return (await db.execute(query)).scalars().all()
+
+
+@app.get("/productions/{id}", response_model=ProductionOut)
+async def get_production(id: str, db: AsyncSession = Depends(get_db)):
+    return await _get(db, Production, id, "Production")
 
 
 @app.post("/productions", response_model=ProductionOut, status_code=201)
 async def create_production(body: ProductionCreate, db: AsyncSession = Depends(get_db)):
-    prod_data = body.model_dump(exclude_unset=True)
-    prod = Production(**prod_data)
-    db.add(prod)
-    await db.commit()
-    await db.refresh(prod)
-    return prod
+    return await _save(db, Production(**body.model_dump()), "The owner does not exist")
 
 
 @app.put("/productions/{id}", response_model=ProductionOut)
 async def update_production(id: str, body: ProductionUpdate, db: AsyncSession = Depends(get_db)):
-    prod = await db.get(Production, id)
-    if not prod:
-        raise HTTPException(404, f"Production '{id}' not found")
-    for k, v in body.model_dump(exclude_none=True).items():
-        setattr(prod, k, v)
-    await db.commit()
-    await db.refresh(prod)
-    return prod
+    production = await _get(db, Production, id, "Production")
+    for key, value in body.model_dump(exclude_none=True).items():
+        setattr(production, key, value)
+    return await _save(db, production, "The owner does not exist")
 
 
 @app.delete("/productions/{id}")
 async def delete_production(id: str, db: AsyncSession = Depends(get_db)):
-    prod = await db.get(Production, id)
-    if not prod:
-        raise HTTPException(404, f"Production '{id}' not found")
-
-    # Delete scenes and associated compliance checks/media assets
-    scenes_res = await db.execute(select(Scene).where(Scene.production_id == id))
-    for sc in scenes_res.scalars().all():
-        checks = await db.execute(select(ComplianceCheck).where((ComplianceCheck.scene_id == sc.id) | (ComplianceCheck.scene_id == sc.scene_number)))
-        for chk in checks.scalars().all():
-            await db.delete(chk)
-        assets = await db.execute(select(MediaAsset).where(MediaAsset.scene_id == sc.id))
-        for ast in assets.scalars().all():
-            await db.delete(ast)
-        await db.delete(sc)
-
-    # Delete scripts
-    scripts_res = await db.execute(select(Script).where(Script.production_id == id))
-    for s in scripts_res.scalars().all():
-        await db.delete(s)
-
-    await db.delete(prod)
+    """Archive: hidden everywhere, but scenes and their safety history stay in the database."""
+    production = await _get(db, Production, id, "Production")
+    production.archived_at = utcnow()
     await db.commit()
-    return {"status": "deleted", "id": id}
+    return {"status": "archived", "id": id}
 
 
-# ─────────────────────────────────────────────────────────────────────
-# SCENES  — get_scene / list_scenes / write_scene
-# ─────────────────────────────────────────────────────────────────────
-@app.get("/scenes/{scene_id}", response_model=SceneOut)
-async def get_scene(scene_id: str, db: AsyncSession = Depends(get_db)):
-    scene = await db.get(Scene, scene_id)
-    if not scene:
-        # Try by scene_number or header (case-insensitive)
-        result = await db.execute(select(Scene).where(or_(Scene.scene_number.ilike(scene_id), Scene.header.ilike(f"%{scene_id}%"))))
-        scene = result.scalars().first()
-    if not scene:
-        # Try by matching description text
-        result = await db.execute(select(Scene).where(Scene.description.ilike(f"%{scene_id}%")))
-        scene = result.scalars().first()
-    if not scene:
-        # Try by matching location
-        result = await db.execute(select(Scene).where(Scene.location.ilike(f"%{scene_id}%")))
-        scene = result.scalars().first()
-
-    if not scene:
-        raise HTTPException(404, f"Scene '{scene_id}' not found")
-
-    out = SceneOut.model_validate(scene)
-
-    # Attach latest compliance status
-    checks = await db.execute(
-        select(ComplianceCheck)
-        .where(ComplianceCheck.scene_id == scene.id)
-        .order_by(desc(ComplianceCheck.created_at))
-        .limit(1)
+# ─── Scenes ──────────────────────────────────────────────────────────
+def _scenes_with_latest_check():
+    """One query for scenes and their latest check. Returns (query, status expression)."""
+    ranked = select(
+        ComplianceCheck.id, ComplianceCheck.scene_id,
+        func.row_number().over(
+            partition_by=ComplianceCheck.scene_id, order_by=desc(ComplianceCheck.created_at)
+        ).label("position"),
+    ).subquery()
+    current = ComplianceCheck.created_at >= func.coalesce(Scene.safety_changed_at, ComplianceCheck.created_at)
+    current &= ComplianceCheck.created_at >= func.coalesce(SafetyRule.updated_at, ComplianceCheck.created_at)
+    status = case((current, cast(ComplianceCheck.status, String)), else_="unchecked").label("status")
+    query = (
+        select(Scene, ComplianceCheck, status)
+        .join(Production, Production.id == Scene.production_id)
+        .outerjoin(ranked, (ranked.c.scene_id == Scene.id) & (ranked.c.position == 1))
+        .outerjoin(ComplianceCheck, ComplianceCheck.id == ranked.c.id)
+        .outerjoin(SafetyRule, SafetyRule.stunt_type == Scene.stunt_type)
+        .where(Scene.archived_at.is_(None), Production.archived_at.is_(None))
     )
-    latest = checks.scalars().first()
-    if latest:
-        out.latest_compliance_status = latest.status
+    return query, status
+
+
+def _scene_out(scene: Scene, check: Optional[ComplianceCheck], status: str) -> SceneOut:
+    out = SceneOut.model_validate(scene)
+    if check:
+        out.last_checked_at = ComplianceCheckOut.model_validate(check).created_at
+        out.check_outdated = status == "unchecked"
+        if not out.check_outdated:
+            out.latest_compliance_status = check.status
+            out.latest_check_id = check.id
+            out.latest_violations = check.violations or []
     return out
 
 
 @app.get("/scenes", response_model=List[SceneOut])
 async def list_scenes(
-    production_id: Optional[str] = Query(None),
-    status: Optional[str] = Query(None),
-    shoot_date: Optional[str] = Query(None),
-    stunt_type: Optional[str] = Query(None),
-    limit: int = Query(100, le=500),
-    offset: int = Query(0),
+    production_id: Optional[str] = None,
+    status: Optional[SceneStatus] = None,
+    shoot_date: Optional[date] = None,
+    stunt_type: Optional[str] = None,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
-    q = select(Scene)
+    query, status_column = _scenes_with_latest_check()
     if production_id:
-        q = q.where(Scene.production_id == production_id)
-    if stunt_type:
-        q = q.where(Scene.stunt_type == stunt_type)
+        query = query.where(Scene.production_id == production_id)
+    if status:
+        query = query.where(status_column == status)
     if shoot_date:
-        q = q.where(Scene.shoot_date == shoot_date)
-    q = q.order_by(Scene.scene_number).offset(offset).limit(limit)
+        query = query.where(Scene.shoot_date == shoot_date)
+    if stunt_type:
+        query = query.where(Scene.stunt_type == stunt_type)
+    query = query.order_by(Scene.scene_number, Scene.id).offset(offset).limit(limit)
+    return [_scene_out(*row) for row in (await db.execute(query)).all()]
 
-    result = await db.execute(q)
-    scenes = result.scalars().all()
 
-    # Attach latest compliance status to each
-    out_list = []
-    for scene in scenes:
-        out = SceneOut.model_validate(scene)
-        checks = await db.execute(
-            select(ComplianceCheck)
-            .where(ComplianceCheck.scene_id == scene.id)
-            .order_by(desc(ComplianceCheck.created_at))
-            .limit(1)
-        )
-        latest = checks.scalars().first()
-        if latest:
-            out.latest_compliance_status = latest.status
-        out_list.append(out)
+@app.get("/scenes/{scene_id}", response_model=SceneOut)
+async def get_scene(scene_id: str, production_id: Optional[str] = None, db: AsyncSession = Depends(get_db)):
+    """By id, or by scene number when a production is given. Never a guess: a check must not hit another scene."""
+    query, _ = _scenes_with_latest_check()
+    rows = (await db.execute(query.where(Scene.id == scene_id))).all()
+    if not rows and production_id:
+        rows = (await db.execute(query.where(
+            Scene.production_id == production_id, func.lower(Scene.scene_number) == scene_id.lower()
+        ))).all()
+    if not rows:
+        raise HTTPException(404, "Scene not found")
+    if len(rows) > 1:
+        raise HTTPException(409, f"{len(rows)} scenes are numbered '{scene_id}' in this production. Use the scene id.")
+    return _scene_out(*rows[0])
 
-    return out_list
 
 
 @app.post("/scenes", response_model=SceneOut, status_code=201)
 async def create_scene(body: SceneCreate, db: AsyncSession = Depends(get_db)):
-    scene = Scene(**body.model_dump())
-    db.add(scene)
-    await db.commit()
-    await db.refresh(scene)
+    await _get(db, Production, body.production_id, "Production")
+    scene = await _save(db, Scene(**body.model_dump(exclude_none=True)), "The script does not exist")
     return SceneOut.model_validate(scene)
 
 
 @app.put("/scenes/{scene_id}", response_model=SceneOut)
 async def update_scene(scene_id: str, body: SceneUpdate, db: AsyncSession = Depends(get_db)):
-    scene = await db.get(Scene, scene_id)
-    if not scene:
-        raise HTTPException(404, f"Scene '{scene_id}' not found")
-    for k, v in body.model_dump(exclude_none=True).items():
-        setattr(scene, k, v)
+    """Only the fields sent are changed. Sending null clears shoot_date and forecast_wind_kmh."""
+    scene = await _get(db, Scene, scene_id, "Scene")
+    clearable = {"shoot_date", "forecast_wind_kmh", "risk_rating"}
+    for key, value in body.model_dump(exclude_unset=True).items():
+        if value is None and key not in clearable:
+            continue
+        if key in SAFETY_FIELDS and getattr(scene, key) != value:
+            scene.safety_changed_at = utcnow()
+        setattr(scene, key, value)
     await db.commit()
-    await db.refresh(scene)
-    return SceneOut.model_validate(scene)
+    return await get_scene(scene_id, None, db)
 
 
 @app.delete("/scenes/{scene_id}")
 async def delete_scene(scene_id: str, db: AsyncSession = Depends(get_db)):
-    scene = await db.get(Scene, scene_id)
-    if not scene:
-        result = await db.execute(select(Scene).where(Scene.scene_number == scene_id))
-        scene = result.scalars().first()
-    if not scene:
-        raise HTTPException(404, f"Scene '{scene_id}' not found")
-
-    checks = await db.execute(select(ComplianceCheck).where((ComplianceCheck.scene_id == scene.id) | (ComplianceCheck.scene_id == scene.scene_number)))
-    for chk in checks.scalars().all():
-        await db.delete(chk)
-
-    assets = await db.execute(select(MediaAsset).where(MediaAsset.scene_id == scene.id))
-    for ast in assets.scalars().all():
-        await db.delete(ast)
-
-    await db.delete(scene)
+    """Archive: the scene disappears from the schedule, its safety history does not."""
+    scene = await _get(db, Scene, scene_id, "Scene")
+    scene.archived_at = utcnow()
     await db.commit()
-    return {"status": "deleted", "id": scene_id}
+    return {"status": "archived", "id": scene_id}
 
 
-# ─────────────────────────────────────────────────────────────────────
-# SAFETY RULES
-# ─────────────────────────────────────────────────────────────────────
+# ─── Safety rules ────────────────────────────────────────────────────
 @app.get("/safety-rules", response_model=List[SafetyRuleOut])
 async def list_safety_rules(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(SafetyRule))
-    return result.scalars().all()
-
-
-@app.post("/safety-rules", response_model=SafetyRuleOut, status_code=201)
-async def create_safety_rule(body: SafetyRuleCreate, db: AsyncSession = Depends(get_db)):
-    existing = await db.get(SafetyRule, body.stunt_type)
-    if existing:
-        raise HTTPException(400, f"Safety rule for stunt type '{body.stunt_type}' already exists")
-    rule = SafetyRule(**body.model_dump())
-    db.add(rule)
-    await db.commit()
-    await db.refresh(rule)
-    return rule
+    return (await db.execute(select(SafetyRule).order_by(SafetyRule.stunt_type))).scalars().all()
 
 
 @app.get("/safety-rules/{stunt_type}", response_model=SafetyRuleOut)
 async def get_safety_rule(stunt_type: str, db: AsyncSession = Depends(get_db)):
-    rule = await db.get(SafetyRule, stunt_type)
-    if not rule:
-        lower_type = stunt_type.lower()
-        if any(k in lower_type for k in ["vehicle", "car", "chase", "bike", "driving", "highway", "traffic"]):
-            rule = await db.get(SafetyRule, "vehicle_chase")
-        elif any(k in lower_type for k in ["fall", "jump", "drop", "height", "roof", "rooftop"]):
-            rule = await db.get(SafetyRule, "high_fall")
-        elif any(k in lower_type for k in ["fire", "burn", "explosion", "pyro", "blast", "firework"]):
-            rule = await db.get(SafetyRule, "fire_gag")
-        elif any(k in lower_type for k in ["water", "dive", "underwater", "sea", "swim", "ocean"]):
-            rule = await db.get(SafetyRule, "underwater")
-        elif any(k in lower_type for k in ["practical", "combat", "fight", "stunt", "wire", "action"]):
-            rule = await db.get(SafetyRule, "practical_effect")
-    if not rule:
-        rule = await db.get(SafetyRule, "practical_effect") or await db.get(SafetyRule, "none")
-    if not rule:
-        raise HTTPException(404, f"No rule for stunt type '{stunt_type}'")
-    return rule
+    """Exact match only. Guessing the nearest rule could apply a weaker one."""
+    return await _get(db, SafetyRule, stunt_type, "Safety rule")
+
+
+@app.post("/safety-rules", response_model=SafetyRuleOut, status_code=201)
+async def create_safety_rule(body: SafetyRuleCreate, db: AsyncSession = Depends(get_db)):
+    rule = SafetyRule(**body.model_dump(), updated_at=utcnow())
+    return await _save(db, rule, f"A rule for '{body.stunt_type}' already exists")
 
 
 @app.put("/safety-rules/{stunt_type}", response_model=SafetyRuleOut)
-async def update_safety_rule(
-    stunt_type: str, body: SafetyRuleOut, db: AsyncSession = Depends(get_db)
-):
-    rule = await db.get(SafetyRule, stunt_type)
-    if not rule:
-        rule = SafetyRule(stunt_type=stunt_type)
-        db.add(rule)
-    for k, v in body.model_dump(exclude={"stunt_type"}).items():
-        setattr(rule, k, v)
-    await db.commit()
-    await db.refresh(rule)
-    return rule
+async def update_safety_rule(stunt_type: str, body: SafetyRuleUpdate, db: AsyncSession = Depends(get_db)):
+    rule = await _get(db, SafetyRule, stunt_type, "Safety rule")
+    for key, value in body.model_dump(exclude_none=True).items():
+        setattr(rule, key, value)
+    rule.updated_at = utcnow()  # approvals made under the old rule stop counting
+    return await _save(db, rule)
 
 
 @app.delete("/safety-rules/{stunt_type}")
 async def delete_safety_rule(stunt_type: str, db: AsyncSession = Depends(get_db)):
-    rule = await db.get(SafetyRule, stunt_type)
-    if not rule:
-        raise HTTPException(404, f"No rule for stunt type '{stunt_type}'")
+    rule = await _get(db, SafetyRule, stunt_type, "Safety rule")
+    used_by = (await db.execute(
+        select(func.count()).select_from(Scene).where(Scene.stunt_type == stunt_type, Scene.archived_at.is_(None))
+    )).scalar_one()
+    if used_by:
+        raise HTTPException(409, f"{used_by} scene(s) use this rule. Change their stunt type first.")
     await db.delete(rule)
     await db.commit()
     return {"status": "deleted", "stunt_type": stunt_type}
 
 
-# ─────────────────────────────────────────────────────────────────────
-# COMPLIANCE CHECKS  — get_compliance_history / write_compliance_check
-# ─────────────────────────────────────────────────────────────────────
-@app.get("/compliance-history", response_model=List[ComplianceCheckOut])
+# ─── Compliance checks (append-only) ─────────────────────────────────
+@app.get("/compliance-history", response_model=List[ComplianceHistoryItem])
 async def get_compliance_history(
-    scene_id: Optional[str] = Query(None),
-    stunt_type: Optional[str] = Query(None),
-    limit: int = Query(50, le=200),
+    scene_id: Optional[str] = None,
+    production_id: Optional[str] = None,
+    stunt_type: Optional[str] = None,
+    limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
 ):
-    q = select(ComplianceCheck)
+    overrider, requester = aliased(User), aliased(User)
+    query = (
+        select(ComplianceCheck, Scene.scene_number, Scene.production_id, overrider.display_name,
+               requester.display_name)
+        .join(Scene, Scene.id == ComplianceCheck.scene_id)
+        .outerjoin(overrider, overrider.id == ComplianceCheck.overridden_by_user_id)
+        .outerjoin(requester, requester.id == ComplianceCheck.requested_by_user_id)
+    )
     if scene_id:
-        sc_res = await db.execute(
-            select(Scene).where(
-                (Scene.id == scene_id) | 
-                (Scene.scene_number.ilike(scene_id)) | 
-                (Scene.description.ilike(f"%{scene_id}%"))
-            )
-        )
-        scene = sc_res.scalars().first()
-        if scene:
-            q = q.where((ComplianceCheck.scene_id == scene.id) | (ComplianceCheck.scene_id == scene.scene_number))
-        else:
-            q = q.where(ComplianceCheck.scene_id == scene_id)
+        query = query.where(ComplianceCheck.scene_id == scene_id)
+    if production_id:
+        query = query.where(Scene.production_id == production_id)
     if stunt_type:
-        q = q.join(Scene, ComplianceCheck.scene_id == Scene.id).where(Scene.stunt_type == stunt_type)
-    q = q.order_by(desc(ComplianceCheck.created_at)).limit(limit)
-    result = await db.execute(q)
-    return result.scalars().all()
+        query = query.where(Scene.stunt_type == stunt_type)
+    rows = (await db.execute(query.order_by(desc(ComplianceCheck.created_at)).limit(limit))).all()
+    return [
+        ComplianceHistoryItem(
+            **ComplianceCheckOut.model_validate(check).model_dump(), scene_number=number, production_id=production,
+            overridden_by_name=overridden_by, requested_by_name=requested_by,
+        )
+        for check, number, production, overridden_by, requested_by in rows
+    ]
 
 
 @app.post("/compliance-checks", response_model=ComplianceCheckOut, status_code=201)
-async def write_compliance_check(
-    body: ComplianceCheckCreate, db: AsyncSession = Depends(get_db)
-):
-    """The ONLY write path for compliance results. Always inserts — never updates."""
-    check = ComplianceCheck(**body.model_dump())
-    db.add(check)
+async def write_compliance_check(body: ComplianceCheckCreate, db: AsyncSession = Depends(get_db)):
+    await _get(db, Scene, body.scene_id, "Scene")
+    return await _save(db, ComplianceCheck(**body.model_dump()))
 
-    # Update scene latest_compliance_status
-    scene = await db.get(Scene, body.scene_id)
-    if not scene:
-        sc_res = await db.execute(select(Scene).where(Scene.scene_number == body.scene_id))
-        scene = sc_res.scalars().first()
-    if scene:
-        scene.latest_compliance_status = body.status
 
-    await db.commit()
-    await db.refresh(check)
-    return check
+@app.post("/compliance-checks/{check_id}/grafana-delivered", response_model=ComplianceCheckOut)
+async def mark_grafana_delivered(check_id: str, db: AsyncSession = Depends(get_db)):
+    check = await _get(db, ComplianceCheck, check_id, "Compliance check")
+    check.grafana_pushed = True
+    return await _save(db, check)
 
 
 @app.post("/compliance-checks/{check_id}/override", response_model=ComplianceCheckOut, status_code=201)
-async def override_compliance(
-    check_id: str, body: OverrideRequest, db: AsyncSession = Depends(get_db)
-):
-    """
-    Human override: inserts a NEW approved check row with override metadata.
-    The original blocked check is never touched — the audit trail shows a
-    human made this call, not the agent.
-    """
-    original = await db.get(ComplianceCheck, check_id)
-    if not original:
-        raise HTTPException(404, "Compliance check not found")
+async def override_compliance(check_id: str, body: OverrideRequest, db: AsyncSession = Depends(get_db)):
+    """Adds a new approved row with the person and reason. The blocked row stays as it was."""
+    original = await _get(db, ComplianceCheck, check_id, "Compliance check")
     if original.status != "blocked":
-        raise HTTPException(400, "Can only override a blocked check")
-
-    new_check = ComplianceCheck(
-        scene_id=original.scene_id,
-        status="approved",
-        violations=[],
-        checked_by_agent="human_override",
-        grafana_pushed=False,
-        overridden_by_user_id=body.user_id,
-        override_reason=body.reason,
-    )
-    db.add(new_check)
-    await db.commit()
-    await db.refresh(new_check)
-    return new_check
+        raise HTTPException(409, "Only a blocked check can be overridden")
+    scene = await get_scene(original.scene_id, None, db)
+    if scene.latest_check_id != check_id:
+        raise HTTPException(409, "This is no longer the scene's current check. Run the check again first.")
+    return await _save(db, ComplianceCheck(
+        scene_id=original.scene_id, status="approved", violations=[], checked_by_agent="human_override",
+        requested_by_user_id=body.user_id, overridden_by_user_id=body.user_id, override_reason=body.reason,
+    ), "The user does not exist")
 
 
-# ─────────────────────────────────────────────────────────────────────
-# SCRIPTS  — intake state machine
-# ─────────────────────────────────────────────────────────────────────
+# ─── Scripts ─────────────────────────────────────────────────────────
 @app.get("/scripts/{script_id}", response_model=ScriptOut)
 async def get_script(script_id: str, db: AsyncSession = Depends(get_db)):
-    script = await db.get(Script, script_id)
-    if not script:
-        raise HTTPException(404, "Script not found")
-    return script
+    return await _get(db, Script, script_id, "Script")
 
 
 @app.post("/scripts", response_model=ScriptOut, status_code=201)
 async def create_script(body: ScriptCreate, db: AsyncSession = Depends(get_db)):
-    script = Script(**body.model_dump())
-    db.add(script)
-    await db.commit()
-    await db.refresh(script)
-    return script
+    await _get(db, Production, body.production_id, "Production")
+    return await _save(db, Script(**body.model_dump()))
 
 
-@app.patch("/scripts/{script_id}/status", response_model=ScriptOut)
-async def update_script_status(
-    script_id: str, body: ScriptStatusUpdate, db: AsyncSession = Depends(get_db)
-):
-    script = await db.get(Script, script_id)
-    if not script:
-        raise HTTPException(404, "Script not found")
-    script.status = body.status
-    if body.parsed_at:
-        script.parsed_at = body.parsed_at
-    await db.commit()
-    await db.refresh(script)
-    return script
+@app.patch("/scripts/{script_id}", response_model=ScriptOut)
+async def update_script(script_id: str, body: ScriptUpdate, db: AsyncSession = Depends(get_db)):
+    script = await _get(db, Script, script_id, "Script")
+    for key, value in body.model_dump(exclude_none=True).items():
+        setattr(script, key, value)
+    return await _save(db, script)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# ACTOR PROFILES — Directory & Cached Dialogues
-# ─────────────────────────────────────────────────────────────────────
+# ─── Actor profiles ──────────────────────────────────────────────────
 @app.get("/actor-profiles", response_model=List[ActorProfileOut])
-async def list_actor_profiles(
-    production_id: Optional[str] = Query(None),
-    db: AsyncSession = Depends(get_db)
-):
-    q = select(ActorProfile)
+async def list_actor_profiles(production_id: Optional[str] = None, db: AsyncSession = Depends(get_db)):
+    query = select(ActorProfile).order_by(ActorProfile.character_name)
     if production_id:
-        q = q.where(ActorProfile.production_id == production_id)
-    result = await db.execute(q)
-    return result.scalars().all()
+        query = query.where(ActorProfile.production_id == production_id)
+    return (await db.execute(query)).scalars().all()
 
 
 @app.post("/actor-profiles", response_model=ActorProfileOut, status_code=201)
 async def create_or_update_actor_profile(body: ActorProfileCreate, db: AsyncSession = Depends(get_db)):
-    # Check if character already exists for production
-    q = select(ActorProfile).where(
+    """Merges scenes and dialogue into the character's profile when it already exists."""
+    await _get(db, Production, body.production_id, "Production")
+    profile = (await db.execute(select(ActorProfile).where(
         ActorProfile.production_id == body.production_id,
-        ActorProfile.character_name.ilike(body.character_name)
-    )
-    res = await db.execute(q)
-    existing = res.scalars().first()
-
-    if existing:
-        for k, v in body.model_dump(exclude_none=True).items():
-            if k == "assigned_scene_ids":
-                existing.assigned_scene_ids = list(set((existing.assigned_scene_ids or []) + v))
-            elif k == "dialogues_by_scene":
-                cur = dict(existing.dialogues_by_scene or {})
-                cur.update(v)
-                existing.dialogues_by_scene = cur
-            else:
-                setattr(existing, k, v)
-        await db.commit()
-        await db.refresh(existing)
-        return existing
-
-    profile = ActorProfile(**body.model_dump())
-    db.add(profile)
-    await db.commit()
-    await db.refresh(profile)
-    return profile
+        func.lower(ActorProfile.character_name) == body.character_name.lower(),
+    ))).scalars().first()
+    if not profile:
+        return await _save(db, ActorProfile(**body.model_dump(exclude_none=True)))
+    profile.assigned_scene_ids = sorted({*(profile.assigned_scene_ids or []), *body.assigned_scene_ids})
+    profile.dialogues_by_scene = {**(profile.dialogues_by_scene or {}), **body.dialogues_by_scene}
+    if body.actor_name is not None:
+        profile.actor_name = body.actor_name
+    if body.bio_notes is not None:
+        profile.bio_notes = body.bio_notes
+    return await _save(db, profile)
 
 
-@app.get("/script-text/{script_id}")
-async def get_script_text(
-    script_id: str,
-    scene_ref: Optional[str] = Query(None),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Returns grounded script chunks for a given script (and optionally a specific scene).
-    In Phase C these will come from BigQuery vector search; for now returns scene
-    descriptions from Postgres as the grounding data.
-    """
-    script = await db.get(Script, script_id)
-    if not script:
-        raise HTTPException(404, "Script not found")
-
-    q = select(Scene).where(Scene.script_id == script_id)
-    if scene_ref:
-        q = q.where(Scene.scene_number == scene_ref)
-    result = await db.execute(q)
-    scenes = result.scalars().all()
-
-    chunks = [
-        {
-            "scene_number": s.scene_number,
-            "description": s.description,
-            "stunt_type": s.stunt_type,
-            "location": s.location,
-        }
-        for s in scenes
-    ]
-    return {"script_id": script_id, "scene_ref": scene_ref, "chunks": chunks}
-
-
-# ─────────────────────────────────────────────────────────────────────
-# MEDIA ASSETS  — list_media_assets / write_media_asset / approve
-# ─────────────────────────────────────────────────────────────────────
+# ─── Media assets ────────────────────────────────────────────────────
 @app.get("/media-assets", response_model=List[MediaAssetOut])
 async def list_media_assets(
-    scene_id: Optional[str] = Query(None),
-    type: Optional[str] = Query(None),
-    db: AsyncSession = Depends(get_db),
+    scene_id: Optional[str] = None, type: Optional[AssetType] = None, db: AsyncSession = Depends(get_db)
 ):
-    q = select(MediaAsset)
+    query = select(MediaAsset).order_by(desc(MediaAsset.created_at))
     if scene_id:
-        q = q.where(MediaAsset.scene_id == scene_id)
+        query = query.where(MediaAsset.scene_id == scene_id)
     if type:
-        q = q.where(MediaAsset.type == type)
-    q = q.order_by(desc(MediaAsset.created_at))
-    result = await db.execute(q)
-    return result.scalars().all()
+        query = query.where(MediaAsset.type == type)
+    return (await db.execute(query)).scalars().all()
 
 
 @app.post("/media-assets", response_model=MediaAssetOut, status_code=201)
 async def write_media_asset(body: MediaAssetCreate, db: AsyncSession = Depends(get_db)):
-    asset = MediaAsset(**body.model_dump())
-    db.add(asset)
-    await db.commit()
-    await db.refresh(asset)
-    return asset
+    await _get(db, Scene, body.scene_id, "Scene")
+    return await _save(db, MediaAsset(**body.model_dump()))
 
 
 @app.post("/media-assets/{asset_id}/approve", response_model=MediaAssetOut)
-async def approve_media_asset(
-    asset_id: str, body: ApproveAssetRequest, db: AsyncSession = Depends(get_db)
-):
-    asset = await db.get(MediaAsset, asset_id)
-    if not asset:
-        raise HTTPException(404, "Asset not found")
-    asset.approved = True
-    asset.approved_by_user_id = body.user_id
-    await db.commit()
-    await db.refresh(asset)
-    return asset
+async def approve_media_asset(asset_id: str, body: ApproveAssetRequest, db: AsyncSession = Depends(get_db)):
+    asset = await _get(db, MediaAsset, asset_id, "Asset")
+    asset.approved, asset.approved_by_user_id = True, body.user_id
+    return await _save(db, asset, "The user does not exist")
 
 
-# ─────────────────────────────────────────────────────────────────────
-# REHEARSAL SESSIONS
-# ─────────────────────────────────────────────────────────────────────
+# ─── Rehearsal sessions ──────────────────────────────────────────────
 @app.get("/rehearsal-sessions", response_model=List[RehearsalSessionOut])
 async def list_rehearsal_sessions(
-    actor_id: Optional[str] = Query(None),
-    scene_id: Optional[str] = Query(None),
-    db: AsyncSession = Depends(get_db),
+    actor_id: Optional[str] = None, scene_id: Optional[str] = None, db: AsyncSession = Depends(get_db)
 ):
-    q = select(RehearsalSession)
+    query = select(RehearsalSession).order_by(desc(RehearsalSession.started_at)).limit(200)
     if actor_id:
-        q = q.where(RehearsalSession.actor_id == actor_id)
+        query = query.where(RehearsalSession.actor_id == actor_id)
     if scene_id:
-        q = q.where(RehearsalSession.scene_id == scene_id)
-    q = q.order_by(desc(RehearsalSession.started_at))
-    result = await db.execute(q)
-    return result.scalars().all()
+        query = query.where(RehearsalSession.scene_id == scene_id)
+    return (await db.execute(query)).scalars().all()
+
+
+@app.get("/rehearsal-sessions/{session_id}", response_model=RehearsalSessionOut)
+async def get_rehearsal_session(session_id: str, db: AsyncSession = Depends(get_db)):
+    return await _get(db, RehearsalSession, session_id, "Session")
 
 
 @app.post("/rehearsal-sessions", response_model=RehearsalSessionOut, status_code=201)
-async def create_rehearsal_session(
-    body: RehearsalSessionCreate, db: AsyncSession = Depends(get_db)
-):
-    session = RehearsalSession(**body.model_dump())
-    db.add(session)
-    await db.commit()
-    await db.refresh(session)
-    return session
+async def create_rehearsal_session(body: RehearsalSessionCreate, db: AsyncSession = Depends(get_db)):
+    await _get(db, Scene, body.scene_id, "Scene")
+    return await _save(db, RehearsalSession(**body.model_dump()), "The user does not exist")
 
 
 @app.patch("/rehearsal-sessions/{session_id}", response_model=RehearsalSessionOut)
-async def end_rehearsal_session(
-    session_id: str, body: RehearsalSessionEnd, db: AsyncSession = Depends(get_db)
-):
-    session = await db.get(RehearsalSession, session_id)
-    if not session:
-        raise HTTPException(404, "Session not found")
-    session.ended_at = datetime.utcnow()
-    if body.transcript_uri:
-        session.transcript_uri = body.transcript_uri
-    if body.summary:
-        session.summary = body.summary
-    await db.commit()
-    await db.refresh(session)
-    return session
+async def end_rehearsal_session(session_id: str, body: RehearsalSessionEnd, db: AsyncSession = Depends(get_db)):
+    session = await _get(db, RehearsalSession, session_id, "Session")
+    session.ended_at = utcnow()
+    for key, value in body.model_dump(exclude_none=True).items():
+        setattr(session, key, value)
+    return await _save(db, session)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# DAILIES
-# ─────────────────────────────────────────────────────────────────────
+# ─── Dailies ─────────────────────────────────────────────────────────
 @app.get("/dailies", response_model=List[DailiesOut])
 async def list_dailies(
-    scene_id: Optional[str] = Query(None),
-    db: AsyncSession = Depends(get_db),
+    scene_id: Optional[str] = None, production_id: Optional[str] = None, db: AsyncSession = Depends(get_db)
 ):
-    q = select(Dailies)
+    query = select(Dailies).order_by(desc(Dailies.created_at)).limit(200)
     if scene_id:
-        q = q.where(Dailies.scene_id == scene_id)
-    q = q.order_by(desc(Dailies.created_at))
-    result = await db.execute(q)
-    return result.scalars().all()
+        query = query.where(Dailies.scene_id == scene_id)
+    if production_id:
+        query = query.join(Scene, Scene.id == Dailies.scene_id).where(Scene.production_id == production_id)
+    return (await db.execute(query)).scalars().all()
+
+
+@app.get("/dailies/{dailies_id}", response_model=DailiesOut)
+async def get_dailies(dailies_id: str, db: AsyncSession = Depends(get_db)):
+    return await _get(db, Dailies, dailies_id, "Clip")
 
 
 @app.post("/dailies", response_model=DailiesOut, status_code=201)
 async def create_dailies(body: DailiesCreate, db: AsyncSession = Depends(get_db)):
-    dailies = Dailies(**body.model_dump())
-    db.add(dailies)
-    await db.commit()
-    await db.refresh(dailies)
-    return dailies
+    await _get(db, Scene, body.scene_id, "Scene")
+    return await _save(db, Dailies(**body.model_dump()))
 
 
 @app.patch("/dailies/{dailies_id}", response_model=DailiesOut)
-async def update_dailies(
-    dailies_id: str, body: DailiesUpdate, db: AsyncSession = Depends(get_db)
-):
-    dailies = await db.get(Dailies, dailies_id)
-    if not dailies:
-        raise HTTPException(404, "Dailies record not found")
-    for k, v in body.model_dump(exclude_none=True).items():
-        setattr(dailies, k, v)
-    await db.commit()
-    await db.refresh(dailies)
-    return dailies
+async def update_dailies(dailies_id: str, body: DailiesUpdate, db: AsyncSession = Depends(get_db)):
+    clip = await _get(db, Dailies, dailies_id, "Clip")
+    for key, value in body.model_dump(exclude_none=True).items():
+        setattr(clip, key, value)
+    return await _save(db, clip)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# USERS
-# ─────────────────────────────────────────────────────────────────────
+# ─── Users ───────────────────────────────────────────────────────────
 @app.get("/users", response_model=List[UserOut])
 async def list_users(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(User).order_by(User.display_name))
-    return result.scalars().all()
+    return (await db.execute(select(User).order_by(User.display_name))).scalars().all()
 
 
 @app.post("/users", response_model=UserOut, status_code=201)
 async def create_user(body: UserCreate, db: AsyncSession = Depends(get_db)):
-    user = User(**body.model_dump())
-    db.add(user)
-    await db.commit()
-    await db.refresh(user)
-    return user
+    return await _save(db, User(**body.model_dump()), "Someone already uses this email address")
+
+
+async def _require_another_admin(db: AsyncSession, user: User) -> None:
+    others = (await db.execute(select(func.count()).select_from(User).where(
+        User.role == "admin", User.disabled_at.is_(None), User.id != user.id
+    ))).scalar_one()
+    if not others:
+        raise HTTPException(409, "This is the only active admin. Make someone else an admin first.")
+
+
+async def _revoke_access(db: AsyncSession, user_id: str) -> None:
+    await db.execute(AuthSession.__table__.delete().where(AuthSession.user_id == user_id))
+    await db.execute(AuthToken.__table__.delete().where(AuthToken.user_id == user_id))
 
 
 @app.put("/users/{user_id}", response_model=UserOut)
 async def update_user(user_id: str, body: UserUpdate, db: AsyncSession = Depends(get_db)):
-    user = await db.get(User, user_id)
-    if not user:
-        raise HTTPException(404, f"User '{user_id}' not found")
-    for k, v in body.model_dump(exclude_none=True).items():
-        setattr(user, k, v)
-    await db.commit()
-    await db.refresh(user)
-    return user
+    user = await _get(db, User, user_id, "User")
+    changes = body.model_dump(exclude_none=True)
+    disabled = changes.pop("disabled", None)
+    active_admin = user.role == "admin" and not user.disabled_at
+    if active_admin and (disabled or changes.get("role", "admin") != "admin"):
+        await _require_another_admin(db, user)
+    if "email" in changes and changes["email"] != user.email:
+        user.email_verified_at = user.google_sub = None
+    for key, value in changes.items():
+        setattr(user, key, value)
+    if disabled is not None:
+        user.disabled_at = utcnow() if disabled else None
+        await _revoke_access(db, user_id)
+    return await _save(db, user, "Someone already uses this email address")
 
 
 @app.delete("/users/{user_id}")
 async def delete_user(user_id: str, db: AsyncSession = Depends(get_db)):
-    user = await db.get(User, user_id)
-    if not user:
-        raise HTTPException(404, f"User '{user_id}' not found")
-    await db.delete(user)
-    await db.commit()
-    return {"status": "deleted", "id": user_id}
-
-
-# ─────────────────────────────────────────────────────────────────────
-# ML PREDICTION ENDPOINT
-# ─────────────────────────────────────────────────────────────────────
-@app.post("/predict-boxoffice")
-async def predict_boxoffice(body: BoxOfficePredictionRequest):
-    input_data = MoviePredictionInput(**body.model_dump())
-    result = boxoffice_predictor.predict(input_data)
-    return result.model_dump()
-
+    """Deactivate. The person's name must stay attached to the overrides and approvals they made."""
+    await update_user(user_id, UserUpdate(disabled=True), db)
+    return {"status": "deactivated", "id": user_id}

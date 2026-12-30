@@ -1,44 +1,48 @@
-version: "3.8"
-
+# The whole app on this computer, with the database production uses:  docker compose up --build
+# Set ADMIN_EMAIL and ADMIN_PASSWORD in .env first, then open http://localhost:3000
 services:
-  mcp-server:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    command: python -m uvicorn mcp_server.main:app --host 0.0.0.0 --port 8000
-    ports:
-      - "8000:8000"
+  db:
+    image: postgres:17-alpine
     environment:
-      - DATABASE_URL=sqlite+aiosqlite:///./cineops.db
-      - GEMINI_MODEL=gemini-3.6-flash
+      POSTGRES_USER: cineops
+      POSTGRES_PASSWORD: cineops # reachable only from the other containers
     volumes:
-      - ./media:/app/media
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "cineops"]
+      interval: 3s
+      retries: 20
 
-  api-gateway:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    command: uvicorn api.main:app --host 0.0.0.0 --port 8080
-    ports:
-      - "8080:8080"
+  api:
+    build: .
+    env_file:
+      - path: .env
+        required: false
     environment:
-      - PORT=8080
-      - MCP_SERVER_URL=http://mcp-server:8000
-      - GEMINI_MODEL=gemini-3.6-flash
-      - GRAFANA_URL=${GRAFANA_URL}
-      - GRAFANA_API_KEY=${GRAFANA_API_KEY}
-    depends_on:
-      - mcp-server
+      DATABASE_URL: postgresql+asyncpg://cineops:cineops@db/cineops
+      APP_URL: http://localhost:3000
+      LOCAL_MEDIA_DIR: /app/media
     volumes:
-      - ./media:/app/media
+      - media:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready')"]
+      interval: 5s
+      retries: 20
 
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
+      args:
+        API_URL: http://api:8080
     ports:
       - "3000:3000"
-    environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8080
     depends_on:
-      - api-gateway
+      api:
+        condition: service_healthy
+
+volumes:
+  db:
+  media:
